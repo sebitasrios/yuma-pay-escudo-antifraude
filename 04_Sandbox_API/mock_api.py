@@ -66,7 +66,7 @@ class Estado:
     def metricas(self):
         with self.candado:
             vp = fp = fn = vn = desafios = 0
-            monto_fraude = monto_protegido = 0
+            monto_fraude = monto_protegido = monto_fraude_rechazado = 0
             latencias = []
             for idt, d in self.decisiones.items():
                 fraude, bloquea = self.etiquetas[idt] == 1, d["decision"] in BLOQUEAN
@@ -75,6 +75,8 @@ class Estado:
                     latencias.append(d["latencia_ms"])
                 if fraude:
                     monto_fraude += self.montos[idt]
+                    if d["decision"] == "rechazar":
+                        monto_fraude_rechazado += self.montos[idt]
                     if bloquea or d["decision"] == "desafiar":
                         vp += 1
                         monto_protegido += self.montos[idt]
@@ -92,6 +94,7 @@ class Estado:
                 "fraudes_en_lo_decidido": vp + fn,
                 "fraude_detectado_pct": pct(vp, vp + fn),
                 "monto_fraude_protegido_pct": pct(monto_protegido, monto_fraude),
+                "monto_fraude_rechazado_cop": monto_fraude_rechazado,
                 "falsos_positivos_pct": pct(fp, vp + fp),
                 "clientes_legitimos_bloqueados_pct": pct(fp, fp + vn),
                 "desafios": desafios,

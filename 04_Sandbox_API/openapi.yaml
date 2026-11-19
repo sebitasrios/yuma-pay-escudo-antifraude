@@ -183,6 +183,11 @@ components:
         fraudes_en_lo_decidido: { type: integer }
         fraude_detectado_pct: { type: number, nullable: true }
         monto_fraude_protegido_pct: { type: number, nullable: true }
+        monto_fraude_rechazado_cop:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Monto en COP de las transacciones etiquetadas como fraude cuya decisión actual en el sandbox es rechazar.
         falsos_positivos_pct: { type: number, nullable: true }
         clientes_legitimos_bloqueados_pct: { type: number, nullable: true }
         desafios: { type: integer }
