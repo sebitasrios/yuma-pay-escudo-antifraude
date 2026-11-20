@@ -14,11 +14,14 @@ Solo usa la biblioteca estándar de Python 3.9 o superior.
 import argparse
 import csv
 import json
+import logging
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs, urlparse
+from uuid import uuid4
 from politica_acceso import evaluar_acceso
 
 OCULTAS = {"es_fraude", "modalidad_fraude"}
@@ -123,6 +126,19 @@ class Manejador(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(datos)
 
+    def _denegar_eventos(self, codigo, mensaje, motivo):
+        correlacion_id = uuid4().hex
+        evento = {
+            "fecha_utc": datetime.now(timezone.utc).isoformat(),
+            "evento": "acceso_eventos_denegado",
+            "ruta": "/v1/clientes/{id_cliente}/eventos",
+            "estado_http": codigo,
+            "motivo": motivo,
+            "correlacion_id": correlacion_id,
+        }
+        logging.getLogger("yuma_pay.auditoria").warning("%s", json.dumps(evento))
+        return self._json(codigo, {"error": mensaje, "correlacion_id": correlacion_id})
+
     def do_OPTIONS(self):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -151,8 +167,10 @@ class Manejador(BaseHTTPRequestHandler):
                 if esquema.lower() == "bearer" and token
                 else None
             )
-            if sesion is None or sesion["valida"] is not True:
-                return self._json(401, {"error": "sesion no valida"})
+            if sesion is None:
+                return self._denegar_eventos(401, "sesion no valida", "sesion_ausente_o_invalida")
+            if sesion["valida"] is not True:
+                return self._denegar_eventos(401, "sesion no valida", "sesion_no_activa")
 
             acceso = evaluar_acceso(
                 sesion_valida=sesion["valida"],
@@ -166,7 +184,12 @@ class Manejador(BaseHTTPRequestHandler):
                     if acceso == "exigir_verificacion"
                     else "acceso denegado"
                 )
-                return self._json(403, {"error": motivo})
+                motivo_auditoria = (
+                    "dispositivo_pendiente_de_verificacion"
+                    if acceso == "exigir_verificacion"
+                    else "permiso_insuficiente"
+                )
+                return self._denegar_eventos(403, motivo, motivo_auditoria)
 
             eventos = self.estado.eventos.get(partes[2], [])
             hasta = q.get("hasta", [None])[0]

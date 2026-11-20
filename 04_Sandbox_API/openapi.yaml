@@ -83,6 +83,7 @@ paths:
                 type: object
                 properties:
                   error: { type: string }
+                  correlacion_id: { type: string, description: Identificador para localizar el evento de auditoria }
         "403":
           description: Acceso denegado al cliente solicitado o verificación del dispositivo pendiente.
           content:
@@ -91,6 +92,7 @@ paths:
                 type: object
                 properties:
                   error: { type: string }
+                  correlacion_id: { type: string, description: Identificador para localizar el evento de auditoria }
   /v1/decisiones:
     post:
       summary: Registra la decisión del sistema antifraude
