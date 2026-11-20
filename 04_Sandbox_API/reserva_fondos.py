@@ -11,6 +11,7 @@ class ReservaFondos:
         self._disponible = saldo_inicial_cop
         self._reservas: dict[str, int] = {}
         self._canceladas: dict[str, int] = {}
+        self._en_recuperacion = False
         self._candado = Lock()
 
     def reservar(self, id_operacion: str, monto_cop: int) -> int:
@@ -20,6 +21,8 @@ class ReservaFondos:
             raise ValueError("El monto debe ser un entero positivo.")
 
         with self._candado:
+            if self._en_recuperacion:
+                raise PermissionError("La cuenta esta en recuperacion.")
             if id_operacion in self._canceladas:
                 raise ValueError("La operacion ya fue cancelada.")
             existente = self._reservas.get(id_operacion)
@@ -34,6 +37,11 @@ class ReservaFondos:
             self._reservas[id_operacion] = monto_cop
             self._disponible -= monto_cop
             return monto_cop
+    def iniciar_recuperacion(self) -> None:
+        """Bloquea nuevas solicitudes de reserva para esta cuenta."""
+        with self._candado:
+            self._en_recuperacion = True
+
     def cancelar(self, id_operacion: str) -> int:
         """Devuelve el importe liberado para la operacion, en COP."""
         if not isinstance(id_operacion, str) or not id_operacion.strip():
@@ -47,6 +55,7 @@ class ReservaFondos:
             monto_cop = self._reservas.get(id_operacion)
             if monto_cop is None:
                 raise ValueError("No existe una reserva para la operacion.")
+
 
             self._canceladas[id_operacion] = monto_cop
             del self._reservas[id_operacion]
