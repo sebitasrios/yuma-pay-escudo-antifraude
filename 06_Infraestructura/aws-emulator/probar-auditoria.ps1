@@ -1,10 +1,21 @@
+param(
+    [string]$Registro,
+    [ValidatePattern('^[0-9a-f]{32}$')]
+    [string]$CorrelacionId
+)
+
+if ([bool]$Registro -ne [bool]$CorrelacionId) {
+    throw 'Indica Registro y CorrelacionId juntos.'
+}
+
 $ErrorActionPreference = 'Stop'
 
 $compose = @('-p', 'yuma-pay-aws', '-f', (Join-Path $PSScriptRoot 'compose.yml'))
 $bucket = 'yuma-pay-auditoria-lab'
 $usuario = 'yuma-pay-audit-writer'
 $id = [guid]::NewGuid().ToString('N')
-$objeto = "eventos/yuma-pay/$id.json"
+$idEvento = if ($CorrelacionId) { $CorrelacionId } else { $id }
+$objeto = "eventos/yuma-pay/$idEvento.json"
 $temporal = Join-Path ([System.IO.Path]::GetTempPath()) "yuma-aws-$id"
 $clave = $null
 
@@ -76,12 +87,27 @@ try {
         --policy-name 'YumaPayAuditWriteOnly' --policy-document "file://$politica"
 
     $evento = Join-Path $temporal 'evento.json'
-    @{
-        evento = 'acceso_eventos_denegado'
-        motivo = 'sesion_ausente_o_invalida'
-        estado_http = 401
-        correlacion_id = $id
-    } | ConvertTo-Json -Compress | Set-Content -LiteralPath $evento -Encoding ascii
+        if ($Registro) {
+        $linea = Get-Content -LiteralPath $Registro -Encoding UTF8 |
+            Select-String -SimpleMatch $CorrelacionId |
+            ForEach-Object { $_.Line } |
+            Where-Object {
+                $datos = $_ | ConvertFrom-Json -ErrorAction Stop
+                $datos.correlacion_id -ceq $CorrelacionId -and
+                    $datos.evento -ceq 'acceso_eventos_denegado'
+            } | Select-Object -First 1
+
+        if (-not $linea) { throw 'No se encontro el evento de auditoria solicitado.' }
+
+        [System.IO.File]::WriteAllText($evento, $linea)
+        } else {
+        @{
+            evento = 'acceso_eventos_denegado'
+            motivo = 'sesion_ausente_o_invalida'
+            estado_http = 401
+            correlacion_id = $id
+        } | ConvertTo-Json -Compress | Set-Content -LiteralPath $evento -Encoding ascii
+    }
 
     $clave = Invoke-Admin iam create-access-key --user-name $usuario --output json |
         ConvertFrom-Json
@@ -99,6 +125,16 @@ try {
 
     Confirmar-Denegacion --no-sign-request s3api head-object --bucket $bucket --key $objeto
     Write-Output 'OK: acceso anonimo denegado'
+    $env:AWS_ACCESS_KEY_ID = $null
+    $env:AWS_SECRET_ACCESS_KEY = $null
+    $descarga = Join-Path $temporal 'descarga.json'
+
+    Invoke-Admin s3api get-object --bucket $bucket --key $objeto $descarga | Out-Null
+    if ((Get-FileHash -LiteralPath $evento).Hash -ne (Get-FileHash -LiteralPath $descarga).Hash) {
+        throw 'El objeto descargado difiere del evento enviado.'
+    }
+
+    Write-Output "OK: contenido verificado en S3. ID: $idEvento"
     Write-Output "Objeto de prueba: s3://$bucket/$objeto"
 } finally {
     try {
