@@ -1,0 +1,6 @@
+services:
+  aws-emulator:
+    platform: linux/amd64
+    build: .
+    ports:
+      - "127.0.0.1:8086:9297"
