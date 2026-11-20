@@ -1,0 +1,5 @@
+services:
+  wazuh.manager:
+    volumes:
+      - ./yuma-pay-logs:/yuma-pay-logs:ro
+      - ./yuma_pay_rules.xml:/var/ossec/etc/rules/yuma_pay_rules.xml:ro

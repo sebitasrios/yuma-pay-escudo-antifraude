@@ -1,0 +1,7 @@
+<group name="yuma_pay,">
+  <rule id="100510" level="5">
+    <decoded_as>json</decoded_as>
+    <field name="evento">^acceso_eventos_denegado$</field>
+    <description>Yuma Pay: acceso denegado a eventos del cliente</description>
+  </rule>
+</group>
