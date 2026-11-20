@@ -38,3 +38,23 @@ docker compose @compose stop
 
 El emulador mantiene sus recursos en memoria. Tras reiniciarlo, vuelve
 a ejecutar el script para recrear la configuración y repetir las pruebas.
+
+## Exportar un evento del sandbox
+
+Con el sandbox escribiendo en `auditoria.jsonl` y Wazuh recogiendo ese
+archivo, genera una consulta sin sesión y usa el `correlacion_id` de la
+respuesta HTTP 401. Desde la raíz de Yuma Pay, ejecuta:
+
+```powershell
+& '.\06_Infraestructura\aws-emulator\probar-auditoria.ps1' `
+    -Registro 'C:\ruta\al\laboratorio\yuma-pay-logs\auditoria.jsonl' `
+    -CorrelacionId '<id-devuelto-por-la-api>'
+```
+
+Usa el archivo de auditoría generado por el sandbox. El script sube el JSON
+bajo `eventos/yuma-pay/<id>.json` con la identidad restringida y verifica
+el contenido descargado. En Wazuh, busca el mismo ID en
+`data.correlacion_id` y comprueba que la alerta corresponda a la regla `100510`.
+
+La exportación se ejecuta por separado de la petición HTTP. El script sin
+parámetros sigue disponible para la demo con un evento sintético.
