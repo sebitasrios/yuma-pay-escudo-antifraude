@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs, urlparse
+from politica_acceso import evaluar_acceso
 
 OCULTAS = {"es_fraude", "modalidad_fraude"}
 ENTEROS = {"monto_cop", "saldo_antes_cop", "destino_nuevo", "dispositivo_nuevo", "cambio_clave_24h",
@@ -109,6 +110,7 @@ class Estado:
 class Manejador(BaseHTTPRequestHandler):
     estado: Estado = None
     server_version = "YumaPaySandbox/1.0"
+    sesiones_sandbox: dict[str, dict] = {}
 
     def _json(self, codigo, cuerpo):
         datos = json.dumps(cuerpo, ensure_ascii=False).encode("utf-8")
@@ -116,6 +118,8 @@ class Manejador(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(datos)))
         self.send_header("Access-Control-Allow-Origin", "*")
+        if codigo == 401:
+            self.send_header("WWW-Authenticate", "Bearer")
         self.end_headers()
         self.wfile.write(datos)
 
@@ -140,6 +144,30 @@ class Manejador(BaseHTTPRequestHandler):
             lote, restantes = self.estado.siguiente(cantidad)
             return self._json(200, {"transacciones": lote, "restantes": restantes})
         if len(partes) == 4 and partes[:2] == ["v1", "clientes"] and partes[3] == "eventos":
+            esquema, _, token = self.headers.get("Authorization", "").partition(" ")
+            token = token.strip()
+            sesion = (
+                self.sesiones_sandbox.get(token)
+                if esquema.lower() == "bearer" and token
+                else None
+            )
+            if sesion is None or sesion["valida"] is not True:
+                return self._json(401, {"error": "sesion no valida"})
+
+            acceso = evaluar_acceso(
+                sesion_valida=sesion["valida"],
+                tiene_permiso=sesion["id_cliente"] == partes[2],
+                dispositivo_reconocido=sesion["dispositivo_reconocido"],
+                verificacion_adicional_valida=sesion["verificacion_adicional_valida"],
+            )
+            if acceso != "permitir":
+                motivo = (
+                    "verificacion requerida"
+                    if acceso == "exigir_verificacion"
+                    else "acceso denegado"
+                )
+                return self._json(403, {"error": motivo})
+
             eventos = self.estado.eventos.get(partes[2], [])
             hasta = q.get("hasta", [None])[0]
             if hasta:

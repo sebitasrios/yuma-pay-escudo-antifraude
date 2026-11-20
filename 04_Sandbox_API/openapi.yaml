@@ -48,6 +48,9 @@ paths:
   /v1/clientes/{id_cliente}/eventos:
     get:
       summary: Eventos de sesión y dispositivo de un cliente
+      description: Requiere una sesión de prueba registrada por el servidor para el cliente solicitado.
+      security:
+        - SesionSandbox: []
       parameters:
         - name: id_cliente
           in: path
@@ -69,6 +72,25 @@ paths:
                   eventos:
                     type: array
                     items: { $ref: "#/components/schemas/Evento" }
+        "401":
+          description: Sesión ausente, desconocida o revocada.
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, example: Bearer }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string }
+        "403":
+          description: Acceso denegado al cliente solicitado o verificación del dispositivo pendiente.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string }
   /v1/decisiones:
     post:
       summary: Registra la decisión del sistema antifraude
@@ -113,6 +135,10 @@ paths:
         "200":
           description: Reiniciado
 components:
+  securitySchemes:
+    SesionSandbox:
+      type: http
+      scheme: bearer
   responses:
     Error:
       description: Solicitud inválida
