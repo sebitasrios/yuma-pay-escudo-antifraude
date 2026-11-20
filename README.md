@@ -89,3 +89,57 @@ python 00_Organizadores/generar_diagramas.py      # draw.io
 node 00_Organizadores/construir_formulario.js 01_Formulario/Reto_empresarial_Yuma_Pay.docx
 node 00_Organizadores/construir_caso.js           # caso de estudio
 ```
+
+## Demostración de Yuma Pay
+
+Yuma Pay reúne tres controles para demostrar cómo respondería ante una
+cuenta comprometida: proteger el acceso a datos, contener las operaciones
+y conservar evidencia para investigar.
+
+### 1. Demuestra la recuperación de la bóveda
+
+Desde la raíz del repositorio, ejecuta:
+
+```powershell
+python -m unittest discover -s tests -p test_vault_recovery_flow.py -v
+```
+
+La prueba simula una reserva de 200.000 COP. Al iniciar la recuperación,
+las sesiones anteriores pierden acceso y se bloquean las nuevas reservas.
+La cancelación autorizada devuelve el importe una sola vez y los bloqueos
+siguen activos. Otra cuenta conserva su acceso. Espera `Ran 1 test` y `OK`.
+
+### 2. Genera y localiza un evento en Wazuh
+
+Sigue la [guía del laboratorio Wazuh](05_Monitoreo/wazuh/README.md) para
+levantar el sandbox en el puerto 18763 con el registro de auditoría activo.
+Desde otra terminal, ejecuta:
+
+```powershell
+curl.exe -i http://127.0.0.1:18763/v1/clientes/C00001/eventos
+```
+
+La API devuelve HTTP 401 y un `correlacion_id`. En **Threat Hunting → Events**,
+filtra `data.correlacion_id` por ese valor y confirma la regla `100510`.
+Yuma Pay aplica el bloqueo y Wazuh permite rastrear el incidente.
+
+### 3. Archiva ese mismo evento en S3
+
+Sigue la [guía del laboratorio S3](06_Infraestructura/aws-emulator/README.md)
+para levantar el emulador y exportar el evento de `auditoria.jsonl` con el
+mismo `correlacion_id`. El script verifica que el objeto descargado coincide
+con el registro original y que el acceso anónimo está denegado.
+
+La demostración queda completa cuando el mismo ID aparece en la respuesta
+de la API, en la alerta de Wazuh y en el objeto del bucket privado.
+
+### Pendientes del proyecto
+
+- [ ] Repetir la demostración en otro PC desde un clon limpio.
+- [ ] Configurar un certificado HTTPS de confianza para el panel local de Wazuh.
+- [ ] Persistir reservas y estados de recuperación en una base de datos.
+- [ ] Integrar la bóveda con la autorización y el envío al proveedor de pagos.
+- [ ] Automatizar el archivado de eventos si el despliegue lo requiere.
+
+La bóveda actual usa fondos simulados y estado en memoria. La exportación
+a S3 se ejecuta bajo demanda contra AWS Emulator.
