@@ -115,6 +115,17 @@ class Manejador(BaseHTTPRequestHandler):
     server_version = "YumaPaySandbox/1.0"
     sesiones_sandbox: dict[str, dict] = {}
 
+    @classmethod
+    def iniciar_recuperacion_cuenta(cls, cuentas, id_cuenta: str) -> None:
+        """Bloquea nuevas reservas y revoca las sesiones de la cuenta."""
+        cuenta = cuentas[id_cuenta]
+        cuenta.iniciar_recuperacion()
+
+        for sesion in cls.sesiones_sandbox.values():
+            if sesion["id_cliente"] == id_cuenta:
+                sesion["valida"] = False
+
+
     def _json(self, codigo, cuerpo):
         datos = json.dumps(cuerpo, ensure_ascii=False).encode("utf-8")
         self.send_response(codigo)
