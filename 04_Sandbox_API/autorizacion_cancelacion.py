@@ -1,9 +1,11 @@
 """Autorizacion interna para cancelar una reserva en el sandbox."""
 
 from dataclasses import dataclass
-from typing import Mapping, Optional
+from typing import Mapping, Optional, Protocol
 
-from reserva_fondos import ReservaFondos
+class CuentaCancelable(Protocol):
+    def cancelar(self, id_operacion: str) -> int:
+        ...
 
 
 @dataclass(frozen=True)
@@ -14,7 +16,7 @@ class AutorizacionRecuperacion:
 
 def cancelar_reserva_autorizada(
     *,
-    cuentas: Mapping[str, ReservaFondos],
+    cuentas: Mapping[str, CuentaCancelable],
     id_cuenta: str,
     id_operacion: str,
     autorizacion: Optional[AutorizacionRecuperacion],
