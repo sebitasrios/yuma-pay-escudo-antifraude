@@ -22,6 +22,7 @@ from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
+from autorizacion_cancelacion import AutorizacionRecuperacion, cancelar_reserva_autorizada
 from politica_acceso import evaluar_acceso
 
 OCULTAS = {"es_fraude", "modalidad_fraude"}
@@ -114,6 +115,8 @@ class Manejador(BaseHTTPRequestHandler):
     estado: Estado = None
     server_version = "YumaPaySandbox/1.0"
     sesiones_sandbox: dict[str, dict] = {}
+    cuentas_cancelacion = {}
+    permisos_cancelacion: dict[str, tuple[AutorizacionRecuperacion, datetime]] = {}
 
     @classmethod
     def iniciar_recuperacion_cuenta(cls, cuentas, id_cuenta: str) -> None:
@@ -211,12 +214,45 @@ class Manejador(BaseHTTPRequestHandler):
             return self._json(200, self.estado.metricas())
         self._json(404, {"error": "ruta no encontrada"})
 
+    def _cancelar_reserva(self, id_cuenta, id_operacion):
+        esquema, _, token = self.headers.get("Authorization", "").partition(" ")
+        credencial = (
+            self.permisos_cancelacion.get(token.strip())
+            if esquema.lower() == "bearer" and token.strip()
+            else None
+        )
+        if credencial is None:
+            return self._json(401, {"error": "credencial de recuperacion no valida"})
+
+        permiso, vence = credencial
+        if datetime.now(timezone.utc) >= vence:
+            return self._json(401, {"error": "credencial de recuperacion no valida"})
+
+        try:
+            importe = cancelar_reserva_autorizada(
+                cuentas=self.cuentas_cancelacion,
+                id_cuenta=id_cuenta,
+                id_operacion=id_operacion,
+                autorizacion=permiso,
+            )
+        except PermissionError:
+            return self._json(403, {"error": "cancelacion no autorizada"})
+
+        return self._json(200, {"importe_liberado_cop": importe})
+
     def do_POST(self):
         partes = [p for p in urlparse(self.path).path.split("/") if p]
         if partes == ["v1", "reiniciar"]:
             with self.estado.candado:
                 self.estado.reiniciar()
             return self._json(200, {"reiniciado": True})
+        if (
+            len(partes) == 6
+            and partes[:2] == ["v1", "clientes"]
+            and partes[3] == "reservas"
+            and partes[5] == "cancelar"
+        ):
+            return self._cancelar_reserva(partes[2], partes[4])
         if partes != ["v1", "decisiones"]:
             return self._json(404, {"error": "ruta no encontrada"})
         try:
