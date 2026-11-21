@@ -6,18 +6,25 @@ LANGUAGE plpgsql
 AS $$
 DECLARE
     reserva operacion.reservas%ROWTYPE;
+    cuenta_en_recuperacion boolean;
 BEGIN
     IF p_id_operacion IS NULL OR btrim(p_id_operacion) = '' THEN
         RAISE EXCEPTION 'Se requiere un identificador de operacion.';
     END IF;
 
-    PERFORM 1
+    SELECT en_recuperacion INTO cuenta_en_recuperacion
     FROM operacion.cuentas
     WHERE id_cuenta = p_id_cuenta
     FOR UPDATE;
 
     IF NOT FOUND THEN
         RAISE EXCEPTION 'La cuenta no existe.';
+    END IF;
+
+    IF NOT cuenta_en_recuperacion THEN
+        RAISE EXCEPTION USING
+            ERRCODE = '42501',
+            MESSAGE = 'La cuenta ya no esta en recuperacion.';
     END IF;
 
     SELECT * INTO reserva
