@@ -67,7 +67,7 @@ $basePrueba = "yuma_pay_boveda_$(Get-Date -Format 'yyyyMMddHHmmss')"
 docker compose @pg exec -T postgres createdb -U yuma_admin --maintenance-db=yuma_pay $basePrueba
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear la base de prueba.' }
 
-foreach ($nombre in @('crear-operacion.sql', 'reservar-fondos.sql', 'cancelar-reserva.sql')) {
+foreach ($nombre in @('crear-operacion.sql', 'reservar-fondos.sql', 'cancelar-reserva.sql', 'permisos-boveda.sql', 'eventos-cancelacion.sql')) {
     Get-Content -LiteralPath "06_Infraestructura/postgres/$nombre" -Raw |
         docker compose @pg exec -T postgres psql -X -v ON_ERROR_STOP=1 -U yuma_admin -d $basePrueba
     if ($LASTEXITCODE -ne 0) { throw "Fallo al aplicar $nombre." }
