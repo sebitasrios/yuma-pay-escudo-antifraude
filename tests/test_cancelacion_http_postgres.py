@@ -65,6 +65,20 @@ class CancelacionHTTPTest(unittest.TestCase):
         class ManejadorPrueba(mock_api.Manejador):
             permisos_cancelacion = {}
 
+        with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+            with psycopg.connect(
+                host="127.0.0.1",
+                dbname=base,
+                user="yuma_boveda_api",
+                password=os.environ["YUMA_BOVEDA_API_PASSWORD"],
+                connect_timeout=5,
+            ) as db_api:
+                db_api.execute(
+                    "UPDATE operacion.cuentas SET saldo_disponible_cop = 0 WHERE id_cuenta = %s",
+                    (cuenta,),
+                )
+        self.assertEqual(estado(), (300_000, "activa", True))
+
         ManejadorPrueba.configurar_boveda_postgres(base, cuenta)
         emitir = ManejadorPrueba.emitir_permiso_cancelacion
         permiso = AutorizacionRecuperacion(cuenta, operacion)

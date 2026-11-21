@@ -16,7 +16,7 @@ if ($LASTEXITCODE -ne 0 -or -not $contenedor) {
 }
 
 docker run --rm --network "container:$contenedor" --env-file $archivoEnv `
-    --env "YUMA_BOVEDA_TEST_DB=$Base" --env PYTHONDONTWRITEBYTECODE=1 `
+    --env "YUMA_BOVEDA_TEST_DB=$Base" --env YUMA_BOVEDA_API_PASSWORD --env PYTHONDONTWRITEBYTECODE=1 `
     --mount "type=bind,source=$raiz,target=/proyecto,readonly" python:3.12-slim `
     sh -c 'python -m pip install --quiet ''psycopg[binary]>=3.2,<4'' && python /proyecto/tests/test_cancelacion_http_postgres.py'
 
