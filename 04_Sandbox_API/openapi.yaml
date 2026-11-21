@@ -173,6 +173,15 @@ components:
         departamento_ip: { type: string, example: Antioquia }
         ip_departamento_distinto: { type: integer, enum: [0, 1] }
         antiguedad_cuenta_dias: { type: integer, example: 812 }
+        observacion_riesgo:
+          description: Recomendacion experimental en modo observacion para el tramo de prueba.
+          type: object
+          required: [modelo, puntaje, recomendar_revision, motivo]
+          properties:
+            modelo: { type: string, example: yuma-hgb-v1 }
+            puntaje: { type: number, minimum: 0, maximum: 1 }
+            recomendar_revision: { type: boolean }
+            motivo: { type: string, nullable: true }
     Evento:
       type: object
       properties:
