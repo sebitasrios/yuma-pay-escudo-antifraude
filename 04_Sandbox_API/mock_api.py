@@ -23,6 +23,8 @@ from threading import Lock
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 from autorizacion_cancelacion import AutorizacionRecuperacion, cancelar_reserva_autorizada
+from datetime import timedelta
+from secrets import token_urlsafe
 from politica_acceso import evaluar_acceso
 
 OCULTAS = {"es_fraude", "modalidad_fraude"}
@@ -117,6 +119,8 @@ class Manejador(BaseHTTPRequestHandler):
     sesiones_sandbox: dict[str, dict] = {}
     cuentas_cancelacion = {}
     permisos_cancelacion: dict[str, tuple[AutorizacionRecuperacion, datetime]] = {}
+
+    vigencia_permiso_cancelacion = timedelta(minutes=5)
 
     @classmethod
     def iniciar_recuperacion_cuenta(cls, cuentas, id_cuenta: str) -> None:
@@ -213,6 +217,14 @@ class Manejador(BaseHTTPRequestHandler):
         if partes == ["v1", "metricas"]:
             return self._json(200, self.estado.metricas())
         self._json(404, {"error": "ruta no encontrada"})
+
+    @classmethod
+    def emitir_permiso_cancelacion(cls, permiso: AutorizacionRecuperacion) -> str:
+        """Emite un token para una autorizacion ya validada por el servidor."""
+        token = token_urlsafe(32)
+        vence = datetime.now(timezone.utc) + cls.vigencia_permiso_cancelacion
+        cls.permisos_cancelacion[token] = (permiso, vence)
+        return token
 
     def _cancelar_reserva(self, id_cuenta, id_operacion):
         esquema, _, token = self.headers.get("Authorization", "").partition(" ")
