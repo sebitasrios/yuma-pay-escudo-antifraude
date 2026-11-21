@@ -36,8 +36,18 @@ class CancelacionHTTPTest(unittest.TestCase):
                 connect_timeout=5,
             )
 
+        def montos_eventos():
+            with conectar() as db:
+                filas = db.execute(
+                    "SELECT monto_cop FROM operacion.eventos_cancelacion "
+                    "WHERE id_cuenta = %s AND id_operacion = %s",
+                    (cuenta, operacion),
+                ).fetchall()
+                return [monto for (monto,) in filas]
+
         def limpiar():
             with conectar() as db:
+                db.execute("DELETE FROM operacion.eventos_cancelacion WHERE id_cuenta = %s", (cuenta,))
                 db.execute("DELETE FROM operacion.reservas WHERE id_cuenta = %s", (cuenta,))
                 db.execute("DELETE FROM operacion.cuentas WHERE id_cuenta = %s", (cuenta,))
 
@@ -154,11 +164,13 @@ class CancelacionHTTPTest(unittest.TestCase):
                             (cuenta,),
                         )
 
+                    self.assertEqual(montos_eventos(), [])
                     for intento in (1, 2):
                         with self.subTest(intento=intento):
                             self.assertEqual(solicitar(valido), (200, {"importe_liberado_cop": 200_000}))
                             self.assertEqual(estado(), (500_000, "cancelada", True))
 
+                    self.assertEqual(montos_eventos(), [200_000])
                     reloj.now.return_value = ahora + vigencia
                     self.assertEqual(solicitar(valido)[0], 401)
                     self.assertEqual(estado(), (500_000, "cancelada", True))
