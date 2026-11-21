@@ -1,0 +1,57 @@
+﻿# Evaluación antifraude en PostgreSQL
+
+Este laboratorio importa los seis CSV sintéticos de `03_Datos` y vuelve a
+ejecutar las reglas originales de `linea_base.py` sobre los datos leídos
+desde PostgreSQL. Requiere Docker Desktop con contenedores Linux, Docker
+Compose, PowerShell y un entorno Python. La prueba se verificó con
+PostgreSQL 17 y pandas 2.3.3.
+
+## Arrancar y ejecutar
+
+Desde la raíz del repositorio y con tu entorno Python activo:
+
+```powershell
+$local = Join-Path $env:LOCALAPPDATA 'YumaPay\postgres'
+New-Item -ItemType Directory -Path $local -Force | Out-Null
+$archivoEnv = Join-Path $local 'postgres.env'
+
+if (-not (Test-Path -LiteralPath $archivoEnv)) {
+    $clave = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+    "YUMA_POSTGRES_PASSWORD=$clave" |
+        Set-Content -LiteralPath $archivoEnv -Encoding ascii
+    Remove-Variable clave
+}
+
+python -m pip install pandas==2.3.3
+if ($LASTEXITCODE -ne 0) { throw 'Fallo la instalacion de pandas.' }
+
+$pg = @('-p', 'yuma-pay-postgres', '--env-file', $archivoEnv,
+        '-f', '06_Infraestructura/postgres/compose.yml')
+docker compose @pg up -d --wait
+if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL no pudo iniciar.' }
+
+& '.\06_Infraestructura\postgres\importar-evaluacion.ps1'
+python '06_Infraestructura/postgres/verificar-linea-base.py'
+if ($LASTEXITCODE -ne 0) { throw 'Fallo la verificacion de la linea base.' }
+```
+
+El importador crea `evaluacion` en una sola transacción y conserva los CSV
+originales. Valida los encabezados sobre copias UTF-8 sin BOM. Si el esquema
+ya existe, ejecuta solo el verificador. Para repetir la carga, crea una base
+vacía y usa `-Base` en el importador y `--base` en el verificador.
+
+## Resultado esperado
+
+| Indicador | Línea base |
+|---|---:|
+| Transacciones | 120.972 |
+| Alertas recalculadas | 9.687 |
+| Casos de fraude alertados | 62,6 % |
+| Alertas sobre operaciones legítimas | 89,0 % |
+
+El verificador termina con `OK: PostgreSQL reproduce la linea base de Yuma Pay`.
+La contraseña queda fuera del repositorio y PostgreSQL se usa dentro de
+Docker, sin publicar un puerto en Windows.
+
+Este laboratorio cubre la evaluación histórica. La persistencia de cuentas,
+reservas y estados de recuperación se incorporará en el esquema `operacion`.
