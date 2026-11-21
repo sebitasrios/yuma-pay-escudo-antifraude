@@ -127,6 +127,20 @@ class CancelacionHTTPTest(unittest.TestCase):
                             self.assertEqual(solicitar(token)[0], codigo)
                             self.assertEqual(estado(), (300_000, "activa", True))
 
+                    with conectar() as db:
+                        db.execute(
+                            "UPDATE operacion.cuentas SET en_recuperacion = false WHERE id_cuenta = %s",
+                            (cuenta,),
+                        )
+                    self.assertEqual(solicitar(valido)[0], 403)
+                    self.assertEqual(estado(), (300_000, "activa", False))
+
+                    with conectar() as db:
+                        db.execute(
+                            "UPDATE operacion.cuentas SET en_recuperacion = true WHERE id_cuenta = %s",
+                            (cuenta,),
+                        )
+
                     for intento in (1, 2):
                         with self.subTest(intento=intento):
                             self.assertEqual(solicitar(valido), (200, {"importe_liberado_cop": 200_000}))

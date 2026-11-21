@@ -26,11 +26,16 @@ class CancelacionPostgres:
         return aprobable
 
     def cancelar(self, id_operacion: str) -> int:
-        with self._conectar() as conexion:
-            with conexion.cursor() as cursor:
-                cursor.execute(
-                    "SELECT operacion.cancelar_reserva(%s, %s)",
-                    (self._id_cuenta, id_operacion),
-                )
-                (importe,) = cursor.fetchone()
+        from psycopg.errors import InsufficientPrivilege
+
+        try:
+            with self._conectar() as conexion:
+                with conexion.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT operacion.cancelar_reserva(%s, %s)",
+                        (self._id_cuenta, id_operacion),
+                    )
+                    (importe,) = cursor.fetchone()
+        except InsufficientPrivilege as error:
+            raise PermissionError("Cancelacion no autorizada.") from error
         return importe
