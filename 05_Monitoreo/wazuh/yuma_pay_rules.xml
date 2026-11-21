@@ -4,4 +4,9 @@
     <field name="evento">^acceso_eventos_denegado$</field>
     <description>Yuma Pay: acceso denegado a eventos del cliente</description>
   </rule>
+  <rule id="100511" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="evento">^reserva_cancelada$</field>
+    <description>Yuma Pay: reserva cancelada y saldo devuelto</description>
+  </rule>
 </group>
