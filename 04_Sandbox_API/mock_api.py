@@ -226,6 +226,16 @@ class Manejador(BaseHTTPRequestHandler):
         cls.permisos_cancelacion[token] = (permiso, vence)
         return token
 
+    @classmethod
+    def aprobar_cancelacion(cls, id_cuenta: str, id_operacion: str) -> str:
+        """Accion interna para un operador de recuperacion ya autorizado."""
+        cuenta = cls.cuentas_cancelacion.get(id_cuenta)
+        if cuenta is None or not cuenta.puede_aprobar_cancelacion(id_operacion):
+            raise PermissionError("Cancelacion no aprobada.")
+        return cls.emitir_permiso_cancelacion(
+            AutorizacionRecuperacion(id_cuenta, id_operacion)
+        )
+
     def _cancelar_reserva(self, id_cuenta, id_operacion):
         esquema, _, token = self.headers.get("Authorization", "").partition(" ")
         credencial = (
