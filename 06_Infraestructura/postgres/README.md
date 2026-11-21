@@ -55,3 +55,33 @@ Docker, sin publicar un puerto en Windows.
 
 Este laboratorio cubre la evaluación histórica. La persistencia de cuentas,
 reservas y estados de recuperación se incorporará en el esquema `operacion`.
+
+## Persistencia de la bóveda
+
+Con PostgreSQL en ejecución y `$pg` definido como en la sección anterior,
+crea una base de prueba y aplica el esquema `operacion`:
+
+```powershell
+$basePrueba = "yuma_pay_boveda_$(Get-Date -Format 'yyyyMMddHHmmss')"
+
+docker compose @pg exec -T postgres createdb -U yuma_admin --maintenance-db=yuma_pay $basePrueba
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear la base de prueba.' }
+
+foreach ($nombre in @('crear-operacion.sql', 'reservar-fondos.sql')) {
+    Get-Content -LiteralPath "06_Infraestructura/postgres/$nombre" -Raw |
+        docker compose @pg exec -T postgres psql -X -v ON_ERROR_STOP=1 -U yuma_admin -d $basePrueba
+    if ($LASTEXITCODE -ne 0) { throw "Fallo al aplicar $nombre." }
+}
+
+python '06_Infraestructura/postgres/probar-boveda.py' $basePrueba
+if ($LASTEXITCODE -ne 0) { throw 'Fallo la prueba de la boveda.' }
+```
+
+La prueba comprueba la reserva única ante reintentos, el bloqueo de nuevas
+reservas tras reconectar y la competencia entre dos conexiones por el mismo
+saldo. En una comprobación adicional se reinició el contenedor y se verificó
+que la misma cuenta conservó 300.000 COP disponibles, 200.000 COP reservados
+y el estado de recuperación.
+
+La prueba activa la recuperación directamente en la base. La API todavía
+usa el módulo de bóveda en memoria.
