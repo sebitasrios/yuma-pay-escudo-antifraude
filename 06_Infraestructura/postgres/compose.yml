@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: yuma_pay
+      POSTGRES_USER: yuma_admin
+      POSTGRES_PASSWORD: ${YUMA_POSTGRES_PASSWORD:?Falta la clave local de PostgreSQL}
+    volumes:
+      - yuma_pay_pgdata:/var/lib/postgresql/data
+      - ../../03_Datos:/datos:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "yuma_admin", "-d", "yuma_pay"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  yuma_pay_pgdata:
