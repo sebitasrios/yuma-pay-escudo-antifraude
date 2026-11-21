@@ -69,6 +69,32 @@ def main():
         raise AssertionError(f"Se esperaba el bloqueo de recuperacion: {rechazo.stderr}")
     comprobar_saldo(cuenta, "300000|200000|t")
     print("OK: una nueva conexion conserva la reserva y el bloqueo de recuperacion")
+    inicio_cancelacion = Barrier(2, timeout=5)
+
+    def cancelar():
+        inicio_cancelacion.wait()
+        return ejecutar(
+            f"SELECT operacion.cancelar_reserva('{cuenta}', 'op-001')"
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        solicitudes = [pool.submit(cancelar) for _ in range(2)]
+        comprobar([solicitud.result() for solicitud in solicitudes], ["200000", "200000"])
+
+    comprobar_saldo(cuenta, "500000|0|t")
+    comprobar(
+        ejecutar(
+            "SELECT estado FROM operacion.reservas "
+            f"WHERE id_cuenta = '{cuenta}' AND id_operacion = 'op-001'"
+        ),
+        "cancelada",
+    )
+
+    rechazo = consultar(reserva_sql(cuenta, "op-nueva", 100_000))
+    if rechazo.returncode == 0 or "La cuenta esta en recuperacion." not in rechazo.stderr:
+        raise AssertionError(f"Se esperaba el bloqueo de recuperacion: {rechazo.stderr}")
+    comprobar_saldo(cuenta, "500000|0|t")
+    print("OK: cancelacion concurrente devuelve el saldo una sola vez y mantiene el bloqueo")
 
     cuenta_concurrente = crear_cuenta()
     inicio = Barrier(2, timeout=5)
