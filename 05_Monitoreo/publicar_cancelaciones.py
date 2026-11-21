@@ -10,41 +10,73 @@ COLUMNAS_ENTREGA = {
 
 
 def publicar_uno(conectar, destino, entregar):
-    """Entrega el siguiente evento pendiente y confirma su envio."""
-    columna = COLUMNAS_ENTREGA[destino]
+    """Reserva una entrega, envia fuera de la transaccion y confirma."""
+    from uuid import uuid4
+
+    confirmado = COLUMNAS_ENTREGA[destino]
+    reserva = f"{destino}_reserva"
+    reserva_hasta = f"{destino}_reserva_hasta"
+    intento = uuid4()
 
     with conectar() as conexion:
         fila = conexion.execute(
             f"""
-            SELECT id_evento, monto_cop, ocurrido_en
-            FROM operacion.eventos_cancelacion
-            WHERE {columna} IS NULL
-            ORDER BY ocurrido_en, id_evento
-            LIMIT 1
-            FOR UPDATE SKIP LOCKED
-            """
+            WITH pendiente AS (
+                SELECT id_evento
+                FROM operacion.eventos_cancelacion
+                WHERE {confirmado} IS NULL
+                  AND ({reserva_hasta} IS NULL OR {reserva_hasta} <= clock_timestamp())
+                ORDER BY ocurrido_en, id_evento
+                LIMIT 1
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE operacion.eventos_cancelacion AS evento
+            SET {reserva} = %s,
+                {reserva_hasta} = clock_timestamp() + INTERVAL '60 seconds'
+            FROM pendiente
+            WHERE evento.id_evento = pendiente.id_evento
+            RETURNING evento.id_evento, evento.monto_cop, evento.ocurrido_en
+            """,
+            (intento,),
         ).fetchone()
 
-        if fila is None:
-            return False
+    if fila is None:
+        return False
 
-        id_evento, monto_cop, ocurrido_en = fila
-        evento = {
-            "evento": "reserva_cancelada",
-            "correlacion_id": str(id_evento),
-            "monto_cop": monto_cop,
-            "fecha_utc": ocurrido_en.astimezone(timezone.utc).isoformat(),
-        }
+    id_evento, monto_cop, ocurrido_en = fila
+    evento = {
+        "evento": "reserva_cancelada",
+        "correlacion_id": str(id_evento),
+        "monto_cop": monto_cop,
+        "fecha_utc": ocurrido_en.astimezone(timezone.utc).isoformat(),
+    }
 
+    try:
         entregar(evento)
-        conexion.execute(
+    except Exception:
+        with conectar() as conexion:
+            conexion.execute(
+                f"""
+                UPDATE operacion.eventos_cancelacion
+                SET {reserva} = NULL, {reserva_hasta} = NULL
+                WHERE id_evento = %s AND {reserva} = %s
+                """,
+                (id_evento, intento),
+            )
+        raise
+
+    with conectar() as conexion:
+        resultado = conexion.execute(
             f"""
             UPDATE operacion.eventos_cancelacion
-            SET {columna} = CURRENT_TIMESTAMP
-            WHERE id_evento = %s
+            SET {confirmado} = clock_timestamp(),
+                {reserva} = NULL, {reserva_hasta} = NULL
+            WHERE id_evento = %s AND {reserva} = %s
             """,
-            (id_evento,),
+            (id_evento, intento),
         )
+        if resultado.rowcount != 1:
+            raise RuntimeError("La entrega perdio su reserva antes de confirmar.")
 
     return True
 
@@ -89,10 +121,11 @@ def main(argv=None):
     parser.add_argument("--endpoint-s3", help="URL HTTPS del emulador de S3.")
     parser.add_argument("--ca-s3", help="Certificado CA del endpoint de S3.")
     parser.add_argument("--limite", type=int, default=25, help="Maximo por destino.")
+    parser.add_argument("--verificar-estado", action="store_true", help="Informa entregas pendientes y atrasadas.")
     args = parser.parse_args(argv)
 
-    if not args.registro_wazuh and not args.bucket_s3:
-        parser.error("Indica --registro-wazuh, --bucket-s3 o ambos.")
+    if not (args.registro_wazuh or args.bucket_s3 or args.verificar_estado):
+        parser.error("Indica --registro-wazuh, --bucket-s3 o --verificar-estado.")
     if args.limite < 1:
         parser.error("--limite debe ser mayor que cero.")
     if args.bucket_s3:
@@ -147,7 +180,41 @@ def main(argv=None):
             )
         print(f"{destino}: {confirmados} entregas confirmadas")
 
-    return int(hubo_fallo)
+    hay_atrasos = False
+    if args.verificar_estado:
+        import json
+        from pathlib import Path
+
+        try:
+            ruta_sql = (
+                Path(__file__).resolve().parents[1]
+                / "06_Infraestructura/postgres/estado-entregas-cancelacion.sql"
+            )
+            consulta = ruta_sql.read_text(encoding="ascii")
+            with conectar() as conexion:
+                conexion.execute("SET TRANSACTION READ ONLY")
+                conexion.execute("SET LOCAL statement_timeout = '1s'")
+                fila = conexion.execute(consulta).fetchone()
+
+            claves = (
+                "wazuh_pendientes",
+                "wazuh_atrasados",
+                "s3_pendientes",
+                "s3_atrasados",
+            )
+            estado = dict(zip(claves, fila, strict=True))
+            hay_atrasos = bool(estado["wazuh_atrasados"] or estado["s3_atrasados"])
+            print(json.dumps({"evento": "estado_entregas_cancelacion", **estado}))
+        except Exception as error:
+            hubo_fallo = True
+            print(
+                f"estado: fallo de verificacion ({type(error).__name__})",
+                file=sys.stderr,
+            )
+
+    if hubo_fallo:
+        return 1
+    return 2 if hay_atrasos else 0
 
 
 if __name__ == "__main__":
