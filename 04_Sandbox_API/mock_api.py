@@ -114,6 +114,10 @@ class Estado:
             }
 
 
+class ServidorSandbox(ThreadingHTTPServer):
+    request_queue_size = 128
+
+
 class Manejador(BaseHTTPRequestHandler):
     estado: Estado = None
     server_version = "YumaPaySandbox/1.0"
@@ -177,6 +181,9 @@ class Manejador(BaseHTTPRequestHandler):
             except ValueError:
                 return self._json(400, {"error": "cantidad debe ser un número entero"})
             lote, restantes = self.estado.siguiente(cantidad)
+            observar = getattr(self.estado, "observar_riesgo", None)
+            if observar is not None:
+                lote = observar(lote)
             return self._json(200, {"transacciones": lote, "restantes": restantes})
         if len(partes) == 4 and partes[:2] == ["v1", "clientes"] and partes[3] == "eventos":
             esquema, _, token = self.headers.get("Authorization", "").partition(" ")
@@ -336,6 +343,7 @@ if __name__ == "__main__":
     ap.add_argument("--datos", type=Path, default=Path(__file__).resolve().parent.parent / "03_Datos")
     ap.add_argument("--boveda-base", help="Base PostgreSQL del laboratorio")
     ap.add_argument("--boveda-cuenta", help="Cuenta de laboratorio habilitada")
+    ap.add_argument("--observar-riesgo", action="store_true")
     args = ap.parse_args()
     if bool(args.boveda_base) != bool(args.boveda_cuenta):
         ap.error("--boveda-base y --boveda-cuenta deben usarse juntos")
@@ -345,5 +353,14 @@ if __name__ == "__main__":
         except (ImportError, ValueError) as error:
             ap.error(str(error))
     Manejador.estado = Estado(args.datos)
+    if args.observar_riesgo:
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "03_Datos"))
+        from evaluar_candidato_yuma import preparar_evaluacion
+
+        _, Manejador.estado.observar_riesgo = preparar_evaluacion(
+            args.datos / "transacciones.csv"
+        )
     print(f"Sandbox Yuma Pay en http://localhost:{args.puerto}/v1/salud  ({len(Manejador.estado.transacciones)} transacciones)")
-    ThreadingHTTPServer(("127.0.0.1", args.puerto), Manejador).serve_forever()
+    ServidorSandbox(("127.0.0.1", args.puerto), Manejador).serve_forever()
