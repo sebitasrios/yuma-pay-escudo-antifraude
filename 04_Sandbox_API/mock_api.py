@@ -225,15 +225,15 @@ class Manejador(BaseHTTPRequestHandler):
 
         import psycopg
 
-        clave = os.environ.get("YUMA_POSTGRES_PASSWORD")
+        clave = os.environ.get("YUMA_BOVEDA_API_PASSWORD")
         if not clave:
-            raise ValueError("Falta YUMA_POSTGRES_PASSWORD.")
+            raise ValueError("Falta YUMA_BOVEDA_API_PASSWORD.")
 
         def conectar():
             return psycopg.connect(
                 host="127.0.0.1",
                 dbname=base,
-                user="yuma_admin",
+                user="yuma_boveda_api",
                 password=clave,
                 connect_timeout=5,
             )
