@@ -21,7 +21,6 @@ class CancelacionHTTPTest(unittest.TestCase):
         import psycopg
         import mock_api
         from autorizacion_cancelacion import AutorizacionRecuperacion
-        from cancelacion_postgres import CancelacionPostgres
 
         base = os.environ["YUMA_BOVEDA_TEST_DB"]
         self.assertIsNotNone(re.fullmatch(r"yuma_pay_boveda_[0-9]+", base))
@@ -64,9 +63,9 @@ class CancelacionHTTPTest(unittest.TestCase):
         self.addCleanup(limpiar)
 
         class ManejadorPrueba(mock_api.Manejador):
-            cuentas_cancelacion = {cuenta: CancelacionPostgres(cuenta, conectar)}
             permisos_cancelacion = {}
 
+        ManejadorPrueba.configurar_boveda_postgres(base, cuenta)
         emitir = ManejadorPrueba.emitir_permiso_cancelacion
         permiso = AutorizacionRecuperacion(cuenta, operacion)
         ahora = datetime.now(timezone.utc)

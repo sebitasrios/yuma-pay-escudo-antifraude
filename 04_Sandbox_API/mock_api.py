@@ -25,6 +25,7 @@ from uuid import uuid4
 from autorizacion_cancelacion import AutorizacionRecuperacion, cancelar_reserva_autorizada
 from datetime import timedelta
 from secrets import token_urlsafe
+from cancelacion_postgres import CancelacionPostgres
 from politica_acceso import evaluar_acceso
 
 OCULTAS = {"es_fraude", "modalidad_fraude"}
@@ -219,6 +220,35 @@ class Manejador(BaseHTTPRequestHandler):
         self._json(404, {"error": "ruta no encontrada"})
 
     @classmethod
+    def configurar_boveda_postgres(cls, base: str, id_cuenta: str) -> None:
+        import os
+
+        import psycopg
+
+        clave = os.environ.get("YUMA_POSTGRES_PASSWORD")
+        if not clave:
+            raise ValueError("Falta YUMA_POSTGRES_PASSWORD.")
+
+        def conectar():
+            return psycopg.connect(
+                host="127.0.0.1",
+                dbname=base,
+                user="yuma_admin",
+                password=clave,
+                connect_timeout=5,
+            )
+
+        with conectar() as conexion:
+            existe = conexion.execute(
+                "SELECT 1 FROM operacion.cuentas WHERE id_cuenta = %s",
+                (id_cuenta,),
+            ).fetchone()
+        if existe is None:
+            raise ValueError("La cuenta de laboratorio no existe en PostgreSQL.")
+
+        cls.cuentas_cancelacion = {id_cuenta: CancelacionPostgres(id_cuenta, conectar)}
+
+    @classmethod
     def emitir_permiso_cancelacion(cls, permiso: AutorizacionRecuperacion) -> str:
         """Emite un token para una autorizacion ya validada por el servidor."""
         token = token_urlsafe(32)
@@ -304,7 +334,16 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Sandbox de la API antifraude de Yuma Pay (ficticia)")
     ap.add_argument("--puerto", type=int, default=8080)
     ap.add_argument("--datos", type=Path, default=Path(__file__).resolve().parent.parent / "03_Datos")
+    ap.add_argument("--boveda-base", help="Base PostgreSQL del laboratorio")
+    ap.add_argument("--boveda-cuenta", help="Cuenta de laboratorio habilitada")
     args = ap.parse_args()
+    if bool(args.boveda_base) != bool(args.boveda_cuenta):
+        ap.error("--boveda-base y --boveda-cuenta deben usarse juntos")
+    if args.boveda_base:
+        try:
+            Manejador.configurar_boveda_postgres(args.boveda_base, args.boveda_cuenta)
+        except (ImportError, ValueError) as error:
+            ap.error(str(error))
     Manejador.estado = Estado(args.datos)
     print(f"Sandbox Yuma Pay en http://localhost:{args.puerto}/v1/salud  ({len(Manejador.estado.transacciones)} transacciones)")
     ThreadingHTTPServer(("127.0.0.1", args.puerto), Manejador).serve_forever()
