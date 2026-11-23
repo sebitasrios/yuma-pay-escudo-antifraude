@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from sklearn import config_context
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import roc_curve
 
@@ -100,22 +101,43 @@ def preparar_evaluacion(csv):
     # Solo se ofrecen observaciones para transacciones del tramo de prueba.
     ids_prueba = transacciones.loc[prueba, "id_transaccion"]
     matriz_prueba = preparar(prueba).to_numpy(dtype=np.float64)
+    matriz_finita = bool(np.isfinite(matriz_prueba).all())
     posiciones_prueba = {identificador: i for i, identificador in enumerate(ids_prueba)}
-    alertas_prueba = dict(zip(ids_prueba, base_prueba, strict=True))
+    indices_reglas = [ajuste.columns.get_loc(regla) for regla in reglas.columns]
+
+    columnas = {nombre: i for i, nombre in enumerate(ajuste.columns)}
 
     def observar(lote):
         ids = [
             tx["id_transaccion"] for tx in lote
-            if tx["id_transaccion"] in alertas_prueba
+            if tx["id_transaccion"] in posiciones_prueba
         ]
         if not ids:
             return lote
 
         posiciones = [posiciones_prueba[identificador] for identificador in ids]
-        puntajes = modelo.predict_proba(matriz_prueba[posiciones])[:, 1]
+        entradas = matriz_prueba[posiciones]
+        por_id = {tx["id_transaccion"]: tx for tx in lote}
+        for i, identificador in enumerate(ids):
+            tx = por_id[identificador]
+            if "n_salidas_60min" not in tx:
+                continue
+            salidas = tx["n_salidas_60min"]
+            acumulado = tx["acumulado_dia_cop"]
+            entradas[i, columnas["n_salidas_60min"]] = salidas
+            entradas[i, columnas["acumulado_dia_cop"]] = acumulado
+            entradas[i, columnas["R004"]] = salidas >= 4
+            entradas[i, columnas["R010"]] = acumulado >= 1_500_000
+        if matriz_finita:
+            # Solo se sustituyen cuatro columnas por conteos y montos enteros del sandbox.
+            with config_context(assume_finite=True):
+                puntajes = modelo.predict_proba(entradas)[:, 1]
+        else:
+            puntajes = modelo.predict_proba(entradas)[:, 1]
         observaciones = {}
-        for identificador, puntaje in zip(ids, puntajes, strict=True):
-            revisar = bool(puntaje >= umbral and not alertas_prueba[identificador])
+        for i, (identificador, puntaje) in enumerate(zip(ids, puntajes, strict=True)):
+            regla_activa = bool(entradas[i, indices_reglas].any())
+            revisar = bool(puntaje >= umbral and not regla_activa)
             observaciones[identificador] = {
                 "modelo": "yuma-hgb-v1",
                 "puntaje": float(puntaje),

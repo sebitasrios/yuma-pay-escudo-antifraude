@@ -53,10 +53,31 @@ class Estado:
 
     def reiniciar(self):
         self.cursor, self.entregadas, self.decisiones = 0, {}, {}
+        motor = getattr(self, "motor_senales", None)
+        if motor is not None:
+            self.motor_senales = type(motor)()
+
+    def calcular_senales_lote(self, lote):
+        motor = getattr(self, "motor_senales", None)
+        if motor is None:
+            return lote
+        resultado = []
+        for tx in lote:
+            salidas, acumulado = motor.calcular(
+                tx["id_transaccion"], tx["id_cliente"], tx["fecha_hora"],
+                tx["tipo_operacion"], tx["monto_cop"],
+            )
+            resultado.append({
+                **tx,
+                "n_salidas_60min": salidas,
+                "acumulado_dia_cop": acumulado,
+            })
+        return resultado
 
     def siguiente(self, cantidad):
         with self.candado:
             lote = self.transacciones[self.cursor:self.cursor + cantidad]
+            lote = self.calcular_senales_lote(lote)
             self.cursor += len(lote)
             ahora = time.perf_counter()
             for t in lote:
@@ -358,6 +379,12 @@ if __name__ == "__main__":
 
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "03_Datos"))
         from evaluar_candidato_yuma import preparar_evaluacion
+        from senales_en_linea import SenalesEnLinea
+
+        Manejador.estado.transacciones.sort(
+            key=lambda tx: (tx["fecha_hora"], tx["id_transaccion"])
+        )
+        Manejador.estado.motor_senales = SenalesEnLinea()
 
         _, Manejador.estado.observar_riesgo = preparar_evaluacion(
             args.datos / "transacciones.csv"

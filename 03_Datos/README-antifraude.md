@@ -1,4 +1,4 @@
-﻿# Evaluación del candidato antifraude
+# Evaluación del candidato antifraude
 
 El sandbox ejecuta el candidato en modo observación con `--observar-riesgo`.
 `observacion_riesgo` incluye la versión del modelo, el puntaje, la
@@ -35,3 +35,25 @@ Las 4.500 solicitudes quedaron por debajo de 300 ms.
 La medición incluye inferencia y respuesta HTTP con señales históricas
 preparadas. Para validar el flujo completo falta medir el cálculo de
 señales en tiempo real y la autorización del pago.
+
+## Senales en linea en el sandbox
+
+En modo observacion, la API calcula `n_salidas_60min` y
+`acumulado_dia_cop` al entregar cada operacion de la reproduccion.
+La ventana excluye el limite exacto de 60 minutos e incluye la
+operacion actual cuando es una salida. El acumulado usa el dia
+calendario del CSV. Las operaciones que no son salidas devuelven
+cero en ambos campos.
+
+La prueba `python -B tests/probar_senales_en_linea.py` verifico la
+paridad en las 120.972 transacciones y cubrio reintentos, operaciones
+fuera de orden, empates de hora y cambio de dia. La optimizacion
+conservo puntajes y recomendaciones en 25.694 transacciones.
+
+La carga con las dos senales activas completo 4.500 solicitudes,
+con cero errores y 149,96 respuestas correctas por segundo. El p99
+HTTP fue 187,25 ms y el p99 desde la programacion fue 187,82 ms.
+Las 4.500 solicitudes quedaron por debajo de 300 ms.
+
+El estado de estas dos senales vive en el proceso del sandbox.
+Las demas senales siguen preparadas a partir del historico.

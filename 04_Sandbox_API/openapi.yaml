@@ -173,6 +173,14 @@ components:
         departamento_ip: { type: string, example: Antioquia }
         ip_departamento_distinto: { type: integer, enum: [0, 1] }
         antiguedad_cuenta_dias: { type: integer, example: 812 }
+        n_salidas_60min:
+          type: integer
+          minimum: 0
+          description: Salidas de la cuenta en los ultimos 60 minutos, incluida la actual. Disponible en modo observacion.
+        acumulado_dia_cop:
+          type: integer
+          minimum: 0
+          description: Monto acumulado de salidas del dia en COP, incluida la actual. Disponible en modo observacion.
         observacion_riesgo:
           description: Recomendacion experimental en modo observacion para el tramo de prueba.
           type: object
