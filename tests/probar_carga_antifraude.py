@@ -131,9 +131,10 @@ def main():
                 raise RuntimeError("El sandbox termino antes de arrancar.")
             try:
                 solicitar(base, "/v1/salud")
-                return ejecutar(base)
             except (OSError, HTTPException):
                 time.sleep(0.2)
+            else:
+                return ejecutar(base)
         raise RuntimeError("El sandbox no estuvo listo en 120 segundos.")
     finally:
         servidor.terminate()

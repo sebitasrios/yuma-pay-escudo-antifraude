@@ -57,3 +57,29 @@ Las 4.500 solicitudes quedaron por debajo de 300 ms.
 
 El estado de estas dos senales vive en el proceso del sandbox.
 Las demas senales siguen preparadas a partir del historico.
+
+## Senales persistentes en PostgreSQL
+
+En una base de demostracion, aplica
+[la migracion de senales](../06_Infraestructura/postgres/senales-antifraude.sql)
+y configura un usuario miembro de `yuma_senales_api`. El usuario puede
+ejecutar la funcion de registro y carece de acceso directo a la tabla.
+Configura `YUMA_SENALES_DSN` en el entorno donde ejecutas el sandbox.
+Mant?n las credenciales fuera del repositorio.
+
+```powershell
+python -m pip install 'psycopg[binary,pool]>=3.2,<4'
+python -B 04_Sandbox_API/mock_api.py --observar-riesgo --senales-postgres
+```
+
+El modo en memoria sigue siendo el predeterminado. En modo PostgreSQL,
+cada reinicio del replay abre un flujo nuevo y conserva el anterior.
+El servidor agrupa solicitudes compatibles y responde despu?s de
+confirmar la transacci?n. Un fallo en el lote revierte sus escrituras.
+
+En la prueba de Docker se programaron 4.500 solicitudes a 150 por segundo.
+PostgreSQL con pool y agrupamiento complet? las 4.500 sin errores, con
+149,57 respuestas correctas por segundo y p99 de 131,91 ms desde la
+programaci?n. Una prueba de 24 solicitudes concurrentes verific? la
+paridad entre HTTP, memoria y PostgreSQL. Otra prueba verific? que el
+fallo de la segunda operaci?n revierte el lote completo.
