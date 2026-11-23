@@ -1,5 +1,6 @@
 """Ejecuta el publicador del laboratorio con TLS hasta AWS Emulator."""
 
+import os
 import select
 import socket
 import socketserver
@@ -26,6 +27,7 @@ class PuenteS3(socketserver.BaseRequestHandler):
 
 
 def main():
+    os.environ.setdefault("YUMA_RESPALDO_CANCELACIONES", "/wazuh-logs/respaldo-s3")
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), PuenteS3) as puente:
         puente.daemon_threads = True
         hilo = Thread(target=puente.serve_forever, daemon=True)

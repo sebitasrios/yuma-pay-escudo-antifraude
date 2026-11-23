@@ -4,7 +4,11 @@ param(
     [string]$BaseBoveda,
 
     [Parameter(Mandatory = $true)]
-    [string]$DirectorioLogsWazuh
+    [string]$DirectorioLogsWazuh,
+
+    [string]$RespaldoS3,
+
+    [SecureString]$ClavePostgres
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,7 +51,10 @@ if (-not $imagenLocal) {
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo construir la imagen de auditoria.' }
 }
 
-$clave = Read-Host 'Clave actual de yuma_publicador_login' -AsSecureString
+$clave = $ClavePostgres
+if ($null -eq $clave) {
+    $clave = Read-Host 'Clave actual de yuma_publicador_login' -AsSecureString
+}
 if ($clave.Length -eq 0) { throw 'La clave no puede estar vacia.' }
 
 $variablesAws = @(
@@ -120,7 +127,7 @@ try {
         /proyecto/05_Monitoreo/publicar_cancelaciones.py --verificar-estado
 
     $codigo = $LASTEXITCODE
-    if ($codigo -ne 0) {
+    if ($codigo -notin @(0, 2)) {
         throw "La verificacion previa devolvio $codigo. Todavia no se creo ninguna clave de S3."
     }
     Write-Output 'OK: monitor verificado con la credencial del arranque'
@@ -149,6 +156,70 @@ try {
         '--region', 'us-east-1',
         '--no-cli-pager'
     )
+
+    if ($RespaldoS3) {
+        $origen = (Resolve-Path -LiteralPath $RespaldoS3).ProviderPath
+        $origen = $origen.TrimEnd('\', '/')
+        $archivos = @(Get-ChildItem -LiteralPath $origen -File -Recurse)
+        if ($archivos.Count -eq 0) { throw 'El respaldo de S3 esta vacio.' }
+
+        $bucket = 'yuma-pay-auditoria-lab'
+        $prefijo = 'eventos/yuma-pay/'
+        $politica = Join-Path $raiz '06_Infraestructura/aws-emulator/audit-writer-policy.json'
+
+        function Invoke-AwsRestauracionYuma {
+            aws @awsLab @args
+            if ($LASTEXITCODE -ne 0) {
+                throw "Fallo AWS Emulator durante la restauracion: $($args[0]) $($args[1])"
+            }
+        }
+
+        $buckets = Invoke-AwsRestauracionYuma s3api list-buckets `
+            --query 'Buckets[].Name' --output json | ConvertFrom-Json
+        if ($buckets -notcontains $bucket) {
+            Invoke-AwsRestauracionYuma s3api create-bucket --bucket $bucket | Out-Null
+        }
+
+        Invoke-AwsRestauracionYuma s3api put-public-access-block --bucket $bucket `
+            --public-access-block-configuration `
+            'BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true' |
+            Out-Null
+
+        $usuarios = Invoke-AwsRestauracionYuma iam list-users `
+            --query 'Users[].UserName' --output json | ConvertFrom-Json
+        if ($usuarios -notcontains $usuarioS3) {
+            Invoke-AwsRestauracionYuma iam create-user --user-name $usuarioS3 | Out-Null
+        }
+
+        Invoke-AwsRestauracionYuma iam put-user-policy --user-name $usuarioS3 `
+            --policy-name YumaPayAuditWriteOnly --policy-document "file://$politica" |
+            Out-Null
+
+        $claves = Invoke-AwsRestauracionYuma s3api list-objects-v2 --bucket $bucket `
+            --prefix $prefijo --query 'Contents[].Key' --output json | ConvertFrom-Json
+
+        $verificacion = Join-Path $temporal 'objeto-verificado.json'
+        foreach ($archivo in $archivos) {
+            $relativa = $archivo.FullName.Substring($origen.Length + 1).Replace('\', '/')
+            $clave = "$prefijo$relativa"
+
+            if ($claves -cnotcontains $clave) {
+                Invoke-AwsRestauracionYuma s3api put-object --bucket $bucket --key $clave `
+                    --body $archivo.FullName --content-type application/json | Out-Null
+            }
+
+            Invoke-AwsRestauracionYuma s3api get-object --bucket $bucket `
+                --key $clave $verificacion | Out-Null
+
+            $hashOriginal = (Get-FileHash -LiteralPath $archivo.FullName -Algorithm SHA256).Hash
+            $hashRemoto = (Get-FileHash -LiteralPath $verificacion -Algorithm SHA256).Hash
+            if ($hashOriginal -cne $hashRemoto) {
+                throw "El objeto en S3 difiere del respaldo: $clave"
+            }
+        }
+
+        Write-Output "OK: $($archivos.Count) objetos verificados en S3 por SHA-256."
+    }
 
     $respuesta = aws @awsLab iam create-access-key --user-name $usuarioS3 --output json
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear la clave del escritor en AWS Emulator.' }

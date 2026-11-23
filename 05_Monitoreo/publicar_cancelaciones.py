@@ -98,11 +98,39 @@ def entregar_s3(cliente, bucket, evento):
     """Guarda el evento con una clave estable para los reintentos."""
     import json
 
+    import os
+    from pathlib import Path
+    from tempfile import NamedTemporaryFile
+    from uuid import UUID
+
     clave = f"eventos/yuma-pay/cancelaciones/{evento['correlacion_id']}.json"
+    datos = json.dumps(evento, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    respaldo = os.environ.get("YUMA_RESPALDO_CANCELACIONES")
+    if respaldo:
+        identificador = UUID(evento["correlacion_id"])
+        carpeta = Path(respaldo) / "cancelaciones"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        destino = carpeta / f"{identificador}.json"
+        if destino.exists():
+            if destino.read_bytes() != datos:
+                raise ValueError("La copia de auditoria existente tiene contenido distinto.")
+        else:
+            temporal = None
+            try:
+                with NamedTemporaryFile(dir=carpeta, delete=False) as archivo:
+                    temporal = Path(archivo.name)
+                    archivo.write(datos)
+                    archivo.flush()
+                    os.fsync(archivo.fileno())
+                os.replace(temporal, destino)
+            finally:
+                if temporal is not None:
+                    temporal.unlink(missing_ok=True)
+
     cliente.put_object(
         Bucket=bucket,
         Key=clave,
-        Body=json.dumps(evento, ensure_ascii=True, separators=(",", ":")).encode("utf-8"),
+        Body=datos,
         ContentType="application/json",
     )
 
