@@ -143,3 +143,66 @@ de la API, en la alerta de Wazuh y en el objeto del bucket privado.
 
 La bóveda actual usa fondos simulados y estado en memoria. La exportación
 a S3 se ejecuta bajo demanda contra AWS Emulator.
+
+## Ejecutar Yuma Pay en Windows
+
+Yuma Pay es un laboratorio con datos sintéticos. Después de clonar el repositorio, puedes probar el sandbox por sí solo o preparar el laboratorio completo de recuperación y auditoría.
+
+### 1. Probar la API local
+
+Desde la raíz del clon, con Git y Python 3.12 o posterior instalados:
+
+```powershell
+py -3 -m venv .venv
+& .\.venv\Scripts\python.exe -B .\04_Sandbox_API\mock_api.py --puerto 8080
+```
+
+En otra ventana de PowerShell:
+
+```powershell
+Invoke-RestMethod 'http://127.0.0.1:8080/v1/salud'
+Invoke-RestMethod 'http://127.0.0.1:8080/v1/transacciones/siguiente?cantidad=5'
+```
+
+Consulta el [contrato OpenAPI](04_Sandbox_API/openapi.yaml) para enviar decisiones y revisar métricas. La [guía antifraude](03_Datos/README-antifraude.md) explica el modo de observación y las pruebas de carga.
+
+### 2. Preparar el laboratorio de auditoría
+
+Instala Docker Desktop con WSL 2, Docker Compose v2 y AWS CLI v2. Ejecuta los comandos del proyecto desde la raíz del clon y usa tus propias rutas y credenciales.
+
+1. **PostgreSQL.** Sigue la [guía de PostgreSQL](06_Infraestructura/postgres/README.md) y usa una base de demostración con nombre `yuma_entrega_...`, por ejemplo `yuma_entrega_demo`. En una base nueva, aplica `crear-operacion.sql`, `reservar-fondos.sql`, `cancelar-reserva.sql`, `permisos-boveda.sql`, `eventos-cancelacion.sql`, `entregas-eventos-cancelacion.sql` y `reservas-entregas-cancelacion.sql`, en ese orden. Configura el usuario `yuma_publicador_login` con membresía en `yuma_publicador_auditoria`.
+2. **Wazuh.** Sigue la [guía de Wazuh](05_Monitoreo/wazuh/README.md) para montar la carpeta local en `/yuma-pay-logs`, cargar las reglas y configurar la lectura de `/yuma-pay-logs/cancelaciones.jsonl` como JSON. Crea ese archivo en la carpeta montada si aún no existe. La regla `100511` corresponde a las cancelaciones.
+3. **AWS Emulator.** Sigue la [guía del emulador](06_Infraestructura/aws-emulator/README.md). El laboratorio usa el proyecto Compose `yuma-pay-aws` y el endpoint `https://127.0.0.1:8086`. El script `probar-auditoria.ps1` prepara el bucket privado y el escritor limitado al prefijo de auditoría.
+4. **Monitor y publicador.** Con los tres servicios operativos, ejecuta el [lanzador de auditoría](05_Monitoreo/README.md). Te solicitará la contraseña del publicador de PostgreSQL.
+
+```powershell
+$base = 'yuma_entrega_demo'
+$logs = Read-Host 'Ruta local de la carpeta de logs montada en Wazuh'
+
+& .\05_Monitoreo\iniciar_auditoria_lab.ps1 -BaseBoveda $base -DirectorioLogsWazuh $logs
+```
+
+### 3. Verificar una cancelación de prueba
+
+Ejecuta una vez en la base de demostración:
+
+```powershell
+& .\tests\probar_recuperacion_auditoria.ps1 -BaseBoveda $base
+```
+
+La prueba debe confirmar una sola devolución y un ID entregado a Wazuh y S3. Busca ese ID en Wazuh con la regla `100511` y en `s3://yuma-pay-auditoria-lab/eventos/yuma-pay/cancelaciones/<ID>.json`. Si tu revisión incluye el respaldo automático, verifica también `respaldo-s3\cancelaciones\<ID>.json` dentro de la carpeta local de logs. Al comparar el respaldo con el objeto descargado de S3, ambos deben tener el mismo SHA-256.
+
+### 4. Recuperar el laboratorio y trabajar bajo demanda
+
+AWS Emulator guarda el estado en memoria. Después de reiniciarlo, cambian la CA y las credenciales, y hay que preparar de nuevo el bucket y el escritor. En una revisión que incluya `-RespaldoS3`, el lanzador puede restaurar los objetos desde una copia local y crear una clave nueva. Los nombres de los contenedores del monitor y del publicador deben estar libres para volver a ejecutar el lanzador.
+
+En el equipo de referencia, `Abrir-YumaPay-Lab.cmd` llama al supervisor local cuando se necesita el laboratorio. Ese acceso usa las rutas y la credencial protegida de ese PC. Para usar el supervisor en otro equipo, primero aprovisiona el laboratorio, configura sus rutas y guarda la credencial bajo la cuenta de Windows que lo ejecutará. Mantén las credenciales, los respaldos y las configuraciones específicas del equipo fuera de Git.
+
+| Si aparece | Revisa |
+| --- | --- |
+| Docker no responde | Ejecuta `docker info --format '{{.OSType}}'` y comprueba el estado de Docker Desktop y WSL. |
+| `SSLError` en S3 | Comprueba que el publicador use la CA vigente del emulador. Mantén la verificación TLS. |
+| `AccessDenied` en S3 tras reiniciar | Verifica que exista el escritor y que su clave siga activa. |
+| La alerta no aparece en Wazuh | Revisa `cancelaciones.jsonl`, el recolector, la regla `100511` y el intervalo de búsqueda. |
+
+En el equipo de referencia se probaron la recuperación tras reiniciar Windows, una devolución única, la entrega a ambos destinos y la coincidencia SHA-256 del respaldo. Queda por validar el aprovisionamiento completo desde un clon limpio en otro equipo.
