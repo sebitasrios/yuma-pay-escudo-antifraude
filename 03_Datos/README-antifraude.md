@@ -87,13 +87,15 @@ fallo de la segunda operaci?n revierte el lote completo.
 ## Autorizaci?n de pagos simulados
 
 Aplica [la migraci?n de pagos](../06_Infraestructura/postgres/autorizar-pago.sql)
-despu?s del esquema de operaci?n y la funci?n de reserva. Usa un usuario
+despu?s del esquema de operaci?n y la funci?n de reserva. Aplica luego
+[la migraci?n de resultados por lote](../06_Infraestructura/postgres/resultado-autorizar-pago.sql).
+Usa un usuario
 miembro de yuma_pagos_api. Configura YUMA_PAGOS_DSN y YUMA_PAGOS_TOKEN
 fuera del repositorio. Habilita una cuenta sint?tica existente en el
 cat?logo y en PostgreSQL con --pagos-cuenta.
 
 ~~~powershell
-python -m pip install 'pandas>=2.2,<3' 'psycopg[binary]>=3.2,<4'
+python -m pip install 'pandas>=2.2,<3' 'psycopg[binary,pool]>=3.2,<4'
 python -B 04_Sandbox_API/mock_api.py --pagos-cuenta C02491
 
 $headers = @{ Authorization = "Bearer $env:YUMA_PAGOS_TOKEN" }
@@ -114,3 +116,20 @@ de la b?veda restituy? el saldo una sola vez. El evento se verific? en
 Wazuh, S3 y el respaldo de Windows. La prueba SQL repetible est? en
 [probar_autorizacion_pago.sql](../tests/probar_autorizacion_pago.sql).
 La medici?n sostenida de la ruta de pagos queda pendiente.
+
+### Rendimiento de la ruta de pagos
+
+El sandbox reutiliza una conexi?n y agrupa solicitudes antes de confirmar.
+Un rechazo esperado se a?sla dentro de su lote. Un error inesperado
+revierte el lote y las respuestas exitosas solo salen despu?s de confirmar
+la transacci?n.
+
+En Docker se midieron 4.499 pagos nuevos sobre una sola cuenta sint?tica,
+a una tasa ofrecida de 150 solicitudes por segundo. La ruta complet? todas
+las solicitudes sin errores, a 149,83 pagos/s, con p99 de 157,56 ms desde
+la programaci?n. Se verificaron 4.500 reservas contando el control, cero
+reservas sin respuesta exitosa y saldo consistente.
+
+Tambi?n se verific? con PostgreSQL que un pago sin saldo no impide
+confirmar otro pago v?lido del mismo lote y que un error inesperado
+revierte las escrituras del lote completo.

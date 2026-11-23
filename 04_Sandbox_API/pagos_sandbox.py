@@ -1,19 +1,97 @@
 """Autorizacion de pagos del catalogo sintetico de Yuma Pay."""
 
+import atexit
 import json
+from concurrent.futures import Future
+from queue import Empty, Full, Queue
 from secrets import compare_digest
+from threading import Thread
+from time import monotonic
+
+
+class AutorizacionesPorLote:
+    def __init__(self, conectar):
+        self._conectar = conectar
+        self._cola = Queue(maxsize=256)
+        self._hilo = Thread(target=self._procesar, name="lotes-pagos", daemon=True)
+        self._hilo.start()
+
+    def autorizar(self, parametros):
+        futuro = Future()
+        try:
+            self._cola.put_nowait((parametros, futuro))
+        except Full:
+            return None, "no_disponible"
+        return futuro.result()
+
+    def cerrar(self):
+        self._cola.put(None)
+        self._hilo.join()
+
+    def _procesar(self):
+        while True:
+            primera = self._cola.get()
+            if primera is None:
+                return
+
+            lote = [primera]
+            hasta = monotonic() + 0.012
+            cerrar_despues = False
+            while len(lote) < 32:
+                disponible = hasta - monotonic()
+                if disponible <= 0:
+                    break
+                try:
+                    operacion = self._cola.get(timeout=disponible)
+                except Empty:
+                    break
+                if operacion is None:
+                    cerrar_despues = True
+                    break
+                lote.append(operacion)
+
+            try:
+                resultados = self._ejecutar(lote)
+            except Exception as error:
+                for _, futuro in lote:
+                    futuro.set_exception(error)
+            else:
+                for (_, futuro), resultado in zip(lote, resultados, strict=True):
+                    futuro.set_result(resultado)
+            if cerrar_despues:
+                return
+
+    def _ejecutar(self, lote):
+        import psycopg
+
+        resultados = []
+        try:
+            with self._conectar() as conexion:
+                with conexion.transaction():
+                    for parametros, _ in lote:
+                        resultado = conexion.execute(
+                            """
+                            SELECT decision, error_codigo
+                            FROM operacion.resultado_autorizar_pago(%s, %s, %s, %s)
+                            """,
+                            parametros,
+                        ).fetchone()
+                        resultados.append(resultado)
+        except psycopg.Error:
+            return [(None, "no_disponible")] * len(lote)
+
+        return resultados
 
 
 class PagosSandbox:
     def __init__(self, conectar, cuenta, token, catalogo):
-        self._conectar = conectar
+        self._lotes = AutorizacionesPorLote(conectar)
+        atexit.register(self._lotes.cerrar)
         self._cuenta = cuenta
         self._token = token.encode("utf-8")
         self._catalogo = catalogo
 
     def atender(self, manejador):
-        import psycopg
-
         scheme, _, token = manejador.headers.get("Authorization", "").partition(" ")
         if scheme.lower() != "bearer" or not compare_digest(
             token.encode("utf-8"), self._token
@@ -40,17 +118,14 @@ class PagosSandbox:
             return manejador._json(404, {"error": "pago no disponible para esta cuenta"})
 
         monto, decision = operacion
-        try:
-            with self._conectar() as conexion:
-                (registrada,) = conexion.execute(
-                    "SELECT operacion.autorizar_pago(%s, %s, %s, %s)",
-                    (self._cuenta, identificador, monto, decision),
-                ).fetchone()
-        except psycopg.Error as error:
-            if error.sqlstate in {"P2001", "P0001"}:
-                return manejador._json(409, {"error": "no se pudo reservar el pago"})
-            if error.sqlstate == "P2002":
-                return manejador._json(404, {"error": "cuenta de pagos no disponible"})
+        registrada, error = self._lotes.autorizar(
+            (self._cuenta, identificador, monto, decision)
+        )
+        if error in {"P2001", "P0001"}:
+            return manejador._json(409, {"error": "no se pudo reservar el pago"})
+        if error == "P2002":
+            return manejador._json(404, {"error": "cuenta de pagos no disponible"})
+        if error:
             return manejador._json(503, {"error": "autorizacion temporalmente no disponible"})
 
         return manejador._json(200, {
@@ -62,7 +137,7 @@ class PagosSandbox:
 
 def configurar_pagos(ruta_csv, cuenta, token, dsn):
     import pandas as pd
-    import psycopg
+    from psycopg_pool import ConnectionPool
     from linea_base import agregar_variables, aplicar_reglas
 
     if len(token) < 32:
@@ -83,15 +158,24 @@ def configurar_pagos(ruta_csv, cuenta, token, dsn):
     if not catalogo:
         raise ValueError("La cuenta no tiene salidas en el catalogo sintetico.")
 
-    def conectar():
-        return psycopg.connect(dsn, connect_timeout=3, options="-c statement_timeout=2000")
+    pool = ConnectionPool(
+        conninfo=dsn,
+        kwargs={"connect_timeout": 3, "options": "-c statement_timeout=2000"},
+        min_size=1,
+        max_size=1,
+        timeout=3,
+        open=False,
+    )
+    atexit.register(pool.close)
+    pool.open(wait=True, timeout=5)
+    conectar = pool.connection
 
     with conectar() as conexion:
         (permitido,) = conexion.execute(
             """
             SELECT has_schema_privilege('operacion', 'USAGE')
                AND has_function_privilege(
-                   'operacion.autorizar_pago(text,text,bigint,text)', 'EXECUTE'
+                   'operacion.resultado_autorizar_pago(text,text,bigint,text)', 'EXECUTE'
                )
             """
         ).fetchone()
