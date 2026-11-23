@@ -55,24 +55,28 @@ class Estado:
         self.cursor, self.entregadas, self.decisiones = 0, {}, {}
         motor = getattr(self, "motor_senales", None)
         if motor is not None:
-            self.motor_senales = type(motor)()
+            crear_motor = getattr(self, "crear_motor_senales", type(motor))
+            self.motor_senales = crear_motor()
 
     def calcular_senales_lote(self, lote):
         motor = getattr(self, "motor_senales", None)
         if motor is None:
             return lote
-        resultado = []
-        for tx in lote:
-            salidas, acumulado = motor.calcular(
+        operaciones = [
+            (
                 tx["id_transaccion"], tx["id_cliente"], tx["fecha_hora"],
                 tx["tipo_operacion"], tx["monto_cop"],
             )
-            resultado.append({
-                **tx,
-                "n_salidas_60min": salidas,
-                "acumulado_dia_cop": acumulado,
-            })
-        return resultado
+            for tx in lote
+        ]
+        if hasattr(motor, "calcular_lote"):
+            senales = motor.calcular_lote(operaciones)
+        else:
+            senales = [motor.calcular(*operacion) for operacion in operaciones]
+        return [
+            {**tx, "n_salidas_60min": salidas, "acumulado_dia_cop": acumulado}
+            for tx, (salidas, acumulado) in zip(lote, senales, strict=True)
+        ]
 
     def siguiente(self, cantidad):
         with self.candado:
@@ -201,7 +205,11 @@ class Manejador(BaseHTTPRequestHandler):
                 cantidad = max(1, min(MAX_LOTE, int(q.get("cantidad", ["1"])[0])))
             except ValueError:
                 return self._json(400, {"error": "cantidad debe ser un número entero"})
-            lote, restantes = self.estado.siguiente(cantidad)
+            try:
+                leer = getattr(self.estado, "despachar_siguiente", self.estado.siguiente)
+                lote, restantes = leer(cantidad)
+            except OSError:
+                return self._json(503, {"error": "senales temporalmente no disponibles"})
             observar = getattr(self.estado, "observar_riesgo", None)
             if observar is not None:
                 lote = observar(lote)
@@ -365,7 +373,11 @@ if __name__ == "__main__":
     ap.add_argument("--boveda-base", help="Base PostgreSQL del laboratorio")
     ap.add_argument("--boveda-cuenta", help="Cuenta de laboratorio habilitada")
     ap.add_argument("--observar-riesgo", action="store_true")
+    ap.add_argument("--senales-postgres", action="store_true",
+                    help="Usa PostgreSQL para las senales del replay.")
     args = ap.parse_args()
+    if args.senales_postgres and not args.observar_riesgo:
+        ap.error("--senales-postgres requiere --observar-riesgo")
     if bool(args.boveda_base) != bool(args.boveda_cuenta):
         ap.error("--boveda-base y --boveda-cuenta deben usarse juntos")
     if args.boveda_base:
@@ -384,7 +396,63 @@ if __name__ == "__main__":
         Manejador.estado.transacciones.sort(
             key=lambda tx: (tx["fecha_hora"], tx["id_transaccion"])
         )
-        Manejador.estado.motor_senales = SenalesEnLinea()
+        if args.senales_postgres:
+            import atexit
+            import os
+            from uuid import uuid4
+
+            try:
+                import psycopg
+                from psycopg_pool import ConnectionPool, PoolTimeout
+            except ImportError:
+                ap.error("--senales-postgres requiere psycopg y psycopg_pool")
+
+            from lotes_senales import LotesSenales
+            from senales_postgres import SenalesPostgres
+
+            dsn = os.environ.get("YUMA_SENALES_DSN")
+            if not dsn:
+                ap.error("Falta YUMA_SENALES_DSN")
+
+            pool = ConnectionPool(
+                conninfo=dsn,
+                kwargs={"connect_timeout": 3, "options": "-c statement_timeout=2000"},
+                min_size=1,
+                max_size=1,
+                timeout=3,
+                num_workers=1,
+                open=False,
+            )
+            atexit.register(pool.close)
+            conectar = pool.connection
+            try:
+                pool.open(wait=True, timeout=5)
+                with conectar() as conexion:
+                    uso_esquema, ejecutar = conexion.execute(
+                        """
+                        SELECT has_schema_privilege('antifraude', 'USAGE'),
+                               has_function_privilege(
+                                   'antifraude.registrar_operacion(uuid,text,text,timestamp,boolean,bigint)',
+                                   'EXECUTE'
+                               )
+                        """
+                    ).fetchone()
+                    if not (uso_esquema and ejecutar):
+                        ap.error("El usuario no tiene los permisos de senales.")
+            except (psycopg.Error, PoolTimeout):
+                ap.error("No se pudo verificar la conexion o funcion de senales.")
+
+            def crear_motor_senales():
+                return SenalesPostgres(conectar, uuid4())
+
+            Manejador.estado.crear_motor_senales = crear_motor_senales
+            despachador = LotesSenales(Manejador.estado.siguiente)
+            atexit.register(despachador.cerrar)
+            Manejador.estado.despachar_siguiente = despachador.siguiente
+        else:
+            Manejador.estado.crear_motor_senales = SenalesEnLinea
+
+        Manejador.estado.motor_senales = Manejador.estado.crear_motor_senales()
 
         _, Manejador.estado.observar_riesgo = preparar_evaluacion(
             args.datos / "transacciones.csv"
