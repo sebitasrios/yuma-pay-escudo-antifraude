@@ -83,3 +83,34 @@ PostgreSQL con pool y agrupamiento complet? las 4.500 sin errores, con
 programaci?n. Una prueba de 24 solicitudes concurrentes verific? la
 paridad entre HTTP, memoria y PostgreSQL. Otra prueba verific? que el
 fallo de la segunda operaci?n revierte el lote completo.
+
+## Autorizaci?n de pagos simulados
+
+Aplica [la migraci?n de pagos](../06_Infraestructura/postgres/autorizar-pago.sql)
+despu?s del esquema de operaci?n y la funci?n de reserva. Usa un usuario
+miembro de yuma_pagos_api. Configura YUMA_PAGOS_DSN y YUMA_PAGOS_TOKEN
+fuera del repositorio. Habilita una cuenta sint?tica existente en el
+cat?logo y en PostgreSQL con --pagos-cuenta.
+
+~~~powershell
+python -m pip install 'pandas>=2.2,<3' 'psycopg[binary]>=3.2,<4'
+python -B 04_Sandbox_API/mock_api.py --pagos-cuenta C02491
+
+$headers = @{ Authorization = "Bearer $env:YUMA_PAGOS_TOKEN" }
+$body = @{ id_transaccion = 'T00000619' } | ConvertTo-Json -Compress
+Invoke-RestMethod 'http://127.0.0.1:8080/v1/pagos/autorizar' -Method Post -Headers $headers -ContentType 'application/json' -Body $body
+~~~
+
+Ejecuta la consulta HTTP en otra ventana con el mismo token. El monto y
+las reglas provienen del cat?logo sint?tico del servidor. La pol?tica de
+demostraci?n aprueba con cero reglas activas, desaf?a con una y rechaza con
+dos o m?s. Solo una aprobaci?n crea una reserva. La respuesta de un
+reintento representa la decisi?n hist?rica, incluso si la reserva ya se
+cancel?.
+
+En la demostraci?n local, ocho solicitudes concurrentes del mismo pago
+generaron una reserva de 19.600 COP. La cancelaci?n con el rol restringido
+de la b?veda restituy? el saldo una sola vez. El evento se verific? en
+Wazuh, S3 y el respaldo de Windows. La prueba SQL repetible est? en
+[probar_autorizacion_pago.sql](../tests/probar_autorizacion_pago.sql).
+La medici?n sostenida de la ruta de pagos queda pendiente.
