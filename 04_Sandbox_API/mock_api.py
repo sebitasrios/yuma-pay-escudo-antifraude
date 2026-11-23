@@ -411,6 +411,8 @@ if __name__ == "__main__":
             Manejador.estado.pagos = configurar_pagos(
                 args.datos / "transacciones.csv", args.pagos_cuenta, token_pagos, dsn_pagos
             )
+        except ImportError:
+            ap.error("--pagos-cuenta requiere psycopg[binary,pool]")
         except ValueError as error:
             ap.error(str(error))
         except psycopg.Error:
