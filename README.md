@@ -168,19 +168,116 @@ Consulta el [contrato OpenAPI](04_Sandbox_API/openapi.yaml) para enviar decision
 
 ### 2. Preparar el laboratorio de auditoría
 
-Instala Docker Desktop con WSL 2, Docker Compose v2 y AWS CLI v2. Ejecuta los comandos del proyecto desde la raíz del clon y usa tus propias rutas y credenciales.
+Instala Docker Desktop con WSL 2, Docker Compose v2 y AWS CLI v2.
+Ejecuta los comandos desde la raíz del clon. Comprueba que
+`docker info --format '{{.OSType}}'` devuelve `linux`.
 
-1. **PostgreSQL.** Sigue la [guía de PostgreSQL](06_Infraestructura/postgres/README.md) y usa una base de demostración con nombre `yuma_entrega_...`, por ejemplo `yuma_entrega_demo`. En una base nueva, aplica `crear-operacion.sql`, `reservar-fondos.sql`, `cancelar-reserva.sql`, `permisos-boveda.sql`, `eventos-cancelacion.sql`, `entregas-eventos-cancelacion.sql` y `reservas-entregas-cancelacion.sql`, en ese orden. Configura el usuario `yuma_publicador_login` con membresía en `yuma_publicador_auditoria`.
-2. **Wazuh.** Sigue la [guía de Wazuh](05_Monitoreo/wazuh/README.md) para montar la carpeta local en `/yuma-pay-logs`, cargar las reglas y configurar la lectura de `/yuma-pay-logs/cancelaciones.jsonl` como JSON. Crea ese archivo en la carpeta montada si aún no existe. La regla `100511` corresponde a las cancelaciones.
-3. **AWS Emulator.** Sigue la [guía del emulador](06_Infraestructura/aws-emulator/README.md). El laboratorio usa el proyecto Compose `yuma-pay-aws` y el endpoint `https://127.0.0.1:8086`. El script `probar-auditoria.ps1` prepara el bucket privado y el escritor limitado al prefijo de auditoría.
-4. **Monitor y publicador.** Con los tres servicios operativos, ejecuta el [lanzador de auditoría](05_Monitoreo/README.md). Te solicitará la contraseña del publicador de PostgreSQL.
+#### PostgreSQL
 
-```powershell
+Sigue la [guía de PostgreSQL](06_Infraestructura/postgres/README.md)
+para preparar `postgres.env` fuera del repositorio e iniciar el proyecto
+`yuma-pay-postgres`. Con el contenedor en ejecución, crea una base nueva
+de demostración y aplica las migraciones en este orden:
+
+~~~powershell
+$ErrorActionPreference = 'Stop'
 $base = 'yuma_entrega_demo'
-$logs = Read-Host 'Ruta local de la carpeta de logs montada en Wazuh'
+$postgres = 'yuma-pay-postgres-postgres-1'
+$infra = '06_Infraestructura/postgres'
+$migraciones = @(
+    'crear-operacion.sql',
+    'reservar-fondos.sql',
+    'cancelar-reserva.sql',
+    'permisos-boveda.sql',
+    'eventos-cancelacion.sql',
+    'entregas-eventos-cancelacion.sql',
+    'reservas-entregas-cancelacion.sql',
+    'senales-antifraude.sql',
+    'autorizar-pago.sql',
+    'resultado-autorizar-pago.sql'
+)
 
+docker exec $postgres createdb -U yuma_admin --maintenance-db=yuma_pay $base
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear la base de demostracion.' }
+
+foreach ($nombre in $migraciones) {
+    Get-Content -LiteralPath "$infra/$nombre" -Raw |
+        docker exec -i $postgres psql -X -v ON_ERROR_STOP=1 -U yuma_admin -d $base
+    if ($LASTEXITCODE -ne 0) { throw "Fallo la migracion $nombre." }
+}
+
+Get-Content -LiteralPath '.\tests\probar_autorizacion_pago.sql' -Raw |
+    docker exec -i $postgres psql -X -v ON_ERROR_STOP=1 -U yuma_admin -d $base
+if ($LASTEXITCODE -ne 0) { throw 'Fallo la prueba SQL de pagos.' }
+~~~
+
+La prueba revierte sus datos con `ROLLBACK`. Si trabajas con una base
+existente, revisa las migraciones aplicadas antes de ejecutar las pendientes.
+
+Abre `psql` como administrador del laboratorio:
+
+~~~powershell
+docker exec -it $postgres psql -X -U yuma_admin -d $base
+~~~
+
+Dentro de `psql`, prepara la cuenta del publicador:
+
+~~~sql
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'yuma_publicador_login') THEN
+        CREATE ROLE yuma_publicador_login LOGIN;
+    END IF;
+END;
+$$;
+GRANT yuma_publicador_auditoria TO yuma_publicador_login;
+~~~
+
+Si el usuario es nuevo, asigna una contraseña con
+`\password yuma_publicador_login`. Sal con `\q`. Mantén las credenciales
+fuera de Git. Para habilitar la ruta HTTP de pagos, sigue la
+[guía antifraude](03_Datos/README-antifraude.md).
+
+#### Wazuh
+
+Prepara el despliegue de nodo único siguiendo la
+[guía de Wazuh](05_Monitoreo/wazuh/README.md) y aplica su override
+de auditoría. Crea ambos archivos JSONL en la carpeta local montada:
+
+| Ruta en el manager | Regla |
+| --- | --- |
+| `/yuma-pay-logs/auditoria.jsonl` | `100510`, acceso a eventos sin sesión |
+| `/yuma-pay-logs/cancelaciones.jsonl` | `100511`, cancelación de reserva |
+
+Comprueba que `wazuh-logcollector` y `wazuh-analysisd` estén activos.
+El publicador necesita escribir en la carpeta local y Wazuh debe poder
+leerla. Conserva los nombres de contenedor del despliegue de referencia
+si vas a usar el supervisor.
+
+#### AWS Emulator y primer respaldo
+
+Inicia el emulador y prepara el bucket privado y el usuario escritor.
+Consulta la [guía de AWS Emulator](06_Infraestructura/aws-emulator/README.md)
+para los detalles de TLS y permisos.
+
+~~~powershell
+docker compose -p yuma-pay-aws -f .\06_Infraestructura\aws-emulator\compose.yml up -d --build
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo iniciar el emulador.' }
+
+& .\06_Infraestructura\aws-emulator\probar-auditoria.ps1
+~~~
+
+Con PostgreSQL, Wazuh y el emulador disponibles, inicia el publicador:
+
+~~~powershell
+$logs = Read-Host 'Ruta local de la carpeta montada en Wazuh'
 & .\05_Monitoreo\iniciar_auditoria_lab.ps1 -BaseBoveda $base -DirectorioLogsWazuh $logs
-```
+~~~
+
+Ejecuta la cancelación de verificación del paso 3. Cuando se confirme S3,
+el publicador habrá guardado el JSON en `respaldo-s3` dentro de la carpeta
+de logs. Verifica la copia y usa **la carpeta `respaldo-s3`** como respaldo
+inicial al configurar `Iniciar-YumaPay.cmd`.
 
 ### 3. Verificar una cancelación de prueba
 
@@ -226,4 +323,15 @@ revisa el mensaje de la consola y el registro del supervisor.
 | `AccessDenied` en S3 tras reiniciar | Verifica que exista el escritor y que su clave siga activa. |
 | La alerta no aparece en Wazuh | Revisa `cancelaciones.jsonl`, el recolector, la regla `100511` y el intervalo de búsqueda. |
 
-En el equipo de referencia se probaron la recuperación tras reiniciar Windows, una devolución única, la entrega a ambos destinos y la coincidencia SHA-256 del respaldo. Queda por validar el aprovisionamiento completo desde un clon limpio en otro equipo.
+### Validación desde un clon limpio
+
+Desde un clon limpio se verificaron la API básica, las diez migraciones
+sobre una base nueva, la prueba SQL de pagos y la autenticación con una
+credencial nueva del publicador. El código del clon publicó una cancelación
+en un AWS Emulator recién aprovisionado. El objeto descargado de S3 y el
+respaldo local coincidieron por SHA-256.
+
+Un manager Wazuh recién creado leyó el mismo evento y generó la alerta
+`100511`. La prueba reutilizó el servidor PostgreSQL existente y validó el
+manager por separado. Queda por probar la instalación simultánea de todos
+los servicios en otro equipo.

@@ -1,4 +1,4 @@
-﻿# Auditoría de Yuma Pay con Wazuh
+# Auditoría de Yuma Pay con Wazuh
 
 Yuma Pay deniega el acceso a los eventos del cliente y escribe un evento JSON.
 Wazuh recoge el evento y genera una alerta con el mismo `correlacion_id`
@@ -18,6 +18,10 @@ Wazuh 4.14.10 en Docker Desktop.
      <log_format>json</log_format>
      <location>/yuma-pay-logs/auditoria.jsonl</location>
    </localfile>
+  <localfile>
+    <log_format>json</log_format>
+    <location>/yuma-pay-logs/cancelaciones.jsonl</location>
+  </localfile>
    ```
 
 3. Desde la raíz de Yuma Pay, inicia el sandbox y redirige su salida de
@@ -52,3 +56,15 @@ coincida con el ID de la respuesta. El registro usa una plantilla de ruta
 y excluye el token y el identificador real del cliente.
 
 Los registros, certificados y credenciales se quedan en el laboratorio local.
+
+## Comprobar la alerta de cancelación
+
+Con el publicador en ejecución, corre desde la raíz de Yuma Pay
+`tests/probar_recuperacion_auditoria.ps1` con `-BaseBoveda` apuntando a la
+base de demostración. Busca el ID que imprime la prueba con la regla
+`100511` y `data.correlacion_id`. Incluye la hora de publicación en el
+filtro de tiempo.
+
+La lectura de `cancelaciones.jsonl` y la alerta `100511` se verificaron
+en un manager Wazuh 4.14.10 nuevo y aislado. El dashboard se utilizó en
+el despliegue existente.
