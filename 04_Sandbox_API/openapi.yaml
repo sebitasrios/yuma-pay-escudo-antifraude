@@ -11,6 +11,54 @@ servers:
   - url: http://localhost:8080
     description: Servidor local (python mock_api.py)
 paths:
+  /v1/pagos/autorizar:
+    post:
+      summary: Autorizar un pago del catalogo sintetico
+      description: >
+        Usa el monto y las reglas del catalogo del servidor para la cuenta
+        habilitada. Solo una decision aprobar crea una reserva.
+        Un reintento devuelve la decision registrada.
+      security:
+        - pagosBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id_transaccion]
+              properties:
+                id_transaccion:
+                  type: string
+                  minLength: 1
+      responses:
+        '200':
+          description: Decision registrada para la operacion
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id_transaccion, monto_cop, decision]
+                properties:
+                  id_transaccion:
+                    type: string
+                  monto_cop:
+                    type: integer
+                    format: int64
+                  decision:
+                    type: string
+                    enum: [aprobar, desafiar, retener, rechazar]
+        '400':
+          description: Solicitud invalida
+        '401':
+          description: Credencial de pagos invalida
+        '404':
+          description: Ruta deshabilitada o pago no disponible para la cuenta
+        '409':
+          description: Conflicto de operacion o reserva no disponible
+        '503':
+          description: Autorizacion temporalmente no disponible
   /v1/salud:
     get:
       summary: Verifica que el sandbox está arriba
@@ -138,6 +186,10 @@ paths:
           description: Reiniciado
 components:
   securitySchemes:
+    pagosBearer:
+      type: http
+      scheme: bearer
+      description: Token independiente de pagos del laboratorio
     SesionSandbox:
       type: http
       scheme: bearer

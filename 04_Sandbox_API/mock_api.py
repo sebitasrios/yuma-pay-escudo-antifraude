@@ -341,6 +341,11 @@ class Manejador(BaseHTTPRequestHandler):
             and partes[5] == "cancelar"
         ):
             return self._cancelar_reserva(partes[2], partes[4])
+        if partes == ["v1", "pagos", "autorizar"]:
+            pagos = getattr(self.estado, "pagos", None)
+            if pagos is None:
+                return self._json(404, {"error": "ruta no encontrada"})
+            return pagos.atender(self)
         if partes != ["v1", "decisiones"]:
             return self._json(404, {"error": "ruta no encontrada"})
         try:
@@ -375,6 +380,7 @@ if __name__ == "__main__":
     ap.add_argument("--observar-riesgo", action="store_true")
     ap.add_argument("--senales-postgres", action="store_true",
                     help="Usa PostgreSQL para las senales del replay.")
+    ap.add_argument("--pagos-cuenta", help="Cuenta sintetica habilitada para pagos")
     args = ap.parse_args()
     if args.senales_postgres and not args.observar_riesgo:
         ap.error("--senales-postgres requiere --observar-riesgo")
@@ -386,6 +392,29 @@ if __name__ == "__main__":
         except (ImportError, ValueError) as error:
             ap.error(str(error))
     Manejador.estado = Estado(args.datos)
+    if args.pagos_cuenta:
+        import os
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "03_Datos"))
+        from pagos_sandbox import configurar_pagos
+
+        token_pagos = os.environ.get("YUMA_PAGOS_TOKEN")
+        dsn_pagos = os.environ.get("YUMA_PAGOS_DSN")
+        if not token_pagos or not dsn_pagos:
+            ap.error("--pagos-cuenta requiere YUMA_PAGOS_TOKEN y YUMA_PAGOS_DSN")
+        try:
+            import psycopg
+        except ImportError:
+            ap.error("--pagos-cuenta requiere psycopg")
+        try:
+            Manejador.estado.pagos = configurar_pagos(
+                args.datos / "transacciones.csv", args.pagos_cuenta, token_pagos, dsn_pagos
+            )
+        except ValueError as error:
+            ap.error(str(error))
+        except psycopg.Error:
+            ap.error("No se pudo verificar PostgreSQL para pagos.")
     if args.observar_riesgo:
         import sys
 
