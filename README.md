@@ -198,6 +198,27 @@ AWS Emulator guarda el estado en memoria. Después de reiniciarlo, cambian la CA
 
 En el equipo de referencia, `Abrir-YumaPay-Lab.cmd` llama al supervisor local cuando se necesita el laboratorio. Ese acceso usa las rutas y la credencial protegida de ese PC. Para usar el supervisor en otro equipo, primero aprovisiona el laboratorio, configura sus rutas y guarda la credencial bajo la cuenta de Windows que lo ejecutará. Mantén las credenciales, los respaldos y las configuraciones específicas del equipo fuera de Git.
 
+#### Lanzador configurable en Windows
+
+Despu?s de aprovisionar PostgreSQL, Wazuh y AWS Emulator, abre
+[Iniciar-YumaPay.cmd](Iniciar-YumaPay.cmd) desde el Explorador. La primera
+ejecuci?n solicita el nombre de la base de demostraci?n, la ruta de los
+logs de Wazuh y la carpeta del respaldo inicial verificado. Si todav?a
+falta la credencial local del publicador, solicita su contrase?a y la
+guarda protegida bajo tu cuenta de Windows.
+
+Las siguientes aperturas reutilizan la configuraci?n y muestran
+**OK: laboratorio listo.** al terminar. Si cambias de base, de rutas o
+de contrase?a, ejecuta desde la ra?z:
+
+~~~powershell
+cmd.exe /d /c .\Iniciar-YumaPay.cmd -Configurar
+~~~
+
+La configuraci?n y los registros quedan en la carpeta local de Yuma Pay
+bajo LOCALAPPDATA. El lanzador se ejecuta bajo demanda. Ante un fallo,
+revisa el mensaje de la consola y el registro del supervisor.
+
 | Si aparece | Revisa |
 | --- | --- |
 | Docker no responde | Ejecuta `docker info --format '{{.OSType}}'` y comprueba el estado de Docker Desktop y WSL. |
