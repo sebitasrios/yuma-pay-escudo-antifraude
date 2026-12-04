@@ -1,0 +1,7 @@
+[
+  {"id":"yuma","type":"tab","label":"Decisiones Yuma Pay"},
+  {"id":"entrada","type":"http in","z":"yuma","name":"Recibir decision","url":"/yuma/decisiones","method":"post","upload":false,"x":160,"y":100,"wires":[["confirmar"]]},
+  {"id":"confirmar","type":"function","z":"yuma","name":"Conservar ID y decision","func":"const evento = msg.payload || {}; if (!evento.correlacion_id || !evento.decision) { msg.statusCode = 400; msg.payload = {error: 'Falta correlacion_id o decision'}; return [msg, null]; } msg.payload = {recibido: true, correlacion_id: evento.correlacion_id, decision: evento.decision}; return [msg, {payload: evento}];","outputs":2,"x":410,"y":100,"wires":[["respuesta"],["registro"]]},
+  {"id":"respuesta","type":"http response","z":"yuma","name":"Confirmar recepcion","statusCode":"","headers":{},"x":690,"y":80,"wires":[]},
+  {"id":"registro","type":"debug","z":"yuma","name":"Decision recibida","active":true,"tosidebar":true,"console":true,"tostatus":false,"complete":"payload","targetType":"msg","x":690,"y":140,"wires":[]}
+]
