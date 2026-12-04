@@ -8,6 +8,8 @@ from secrets import compare_digest
 from threading import Thread
 from time import monotonic
 
+from integracion_pagos import IntegracionPagos
+
 
 class AutorizacionesPorLote:
     def __init__(self, conectar):
@@ -85,6 +87,7 @@ class AutorizacionesPorLote:
 
 class PagosSandbox:
     def __init__(self, conectar, cuenta, token, catalogo):
+        self._integracion = IntegracionPagos()
         self._lotes = AutorizacionesPorLote(conectar)
         atexit.register(self._lotes.cerrar)
         self._cuenta = cuenta
@@ -118,6 +121,10 @@ class PagosSandbox:
             return manejador._json(404, {"error": "pago no disponible para esta cuenta"})
 
         monto, decision = operacion
+        if self._integracion.habilitada:
+            correlacion, decision, motivo = self._integracion.evaluar(
+                self._cuenta, identificador, monto, decision
+            )
         registrada, error = self._lotes.autorizar(
             (self._cuenta, identificador, monto, decision)
         )
@@ -128,11 +135,21 @@ class PagosSandbox:
         if error:
             return manejador._json(503, {"error": "autorizacion temporalmente no disponible"})
 
-        return manejador._json(200, {
+        resultado = {
             "id_transaccion": identificador,
             "monto_cop": monto,
             "decision": registrada,
-        })
+        }
+        if self._integracion.habilitada:
+            resultado["correlacion_id"] = correlacion
+            self._integracion.publicar({
+                "correlacion_id": correlacion,
+                "decision": registrada,
+                "decision_propuesta_en_este_intento": decision,
+                "motivo_del_intento": motivo,
+                "proveedor_configurado": self._integracion.proveedor or None,
+            })
+        return manejador._json(200, resultado)
 
 
 def configurar_pagos(ruta_csv, cuenta, token, dsn):
